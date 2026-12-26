@@ -260,14 +260,12 @@ enum EditCaptions {
     static func title(_ caption: EditCaption, id: Int, look: Look, lane: Int? = 1, place: (position: String, scale: String)? = nil, offset: String, start: String, duration: String, isOn: Bool) -> String {
         let name = EditProject.escaped(caption.text)
         let rendered = look.layout.wrapped(caption.text)
-        let multiline = rendered != caption.text
-        let text = multiline ? rendered.components(separatedBy: "\n").map(EditProject.escaped).joined(separator: "\n") : name
-        let attributes = multiline ? look.attributes.replacingOccurrences(of: #"lineSpacing="-16""#, with: #"lineSpacing="6""#) : look.attributes
+        let text = rendered == caption.text ? name : rendered.components(separatedBy: "\n").map(EditProject.escaped).joined(separator: "\n")
         let edge = String(repeating: " ", count: 24)
         var out = "\(edge)<title ref=\"\(effectID)\"\(lane.map { " lane=\"\($0)\"" } ?? "") offset=\"\(offset)\" name=\"\(name) - SF Outline\" start=\"\(start)\" duration=\"\(duration)\" role=\"\(role)\"\(isOn ? "" : " enabled=\"0\"")>\n"
-        out += multiline ? look.settings.replacingOccurrences(of: #"/404" value="-16""#, with: #"/404" value="6""#) : look.settings
+        out += look.settings
         out += "\(edge)    <text>\n\(edge)        <text-style ref=\"ts\(id)\">\(text)</text-style>\n\(edge)    </text>\n"
-        out += "\(edge)    <text-style-def id=\"ts\(id)\">\n\(edge)        <text-style \(attributes)/>\n\(edge)    </text-style-def>\n"
+        out += "\(edge)    <text-style-def id=\"ts\(id)\">\n\(edge)        <text-style \(look.attributes)/>\n\(edge)    </text-style-def>\n"
         if let place { out += "\(edge)    <adjust-transform position=\"\(place.position)\" scale=\"\(place.scale)\"/>\n" }
         return out + "\(edge)</title>\n"
     }

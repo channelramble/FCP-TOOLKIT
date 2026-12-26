@@ -169,7 +169,7 @@ import AppKit
         expect(balanced?.attribute(forName: "name")?.stringValue == wide.text + " - SF Outline", "the name stays on one line")
         let type = balanced?.elements(forName: "text-style-def").first?.elements(forName: "text-style").first
         let gap = balanced?.elements(forName: "param").first { $0.attribute(forName: "name")?.stringValue == "Line Spacing" }
-        expect(type?.attribute(forName: "lineSpacing")?.stringValue == "6" && gap?.attribute(forName: "value")?.stringValue == "6", "both spacing values leave room for the outline")
+        expect(type?.attribute(forName: "lineSpacing")?.stringValue == "-16" && gap?.attribute(forName: "value")?.stringValue == "-16", "two lines stand as far apart as in the title itself")
         // In a storyline a title has no lane, and it can be moved. What moves it comes after its text styles: Final Cut refuses
         // a file where the order is another.
         let placed = read(EditCaptions.title(caption, id: 5, look: .init(CaptionStyle()), lane: nil, place: ("-58.7 98.2", "1.33 1.33"), offset: "0s", start: "3600s", duration: "1s", isOn: true))

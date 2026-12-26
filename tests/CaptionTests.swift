@@ -212,6 +212,9 @@ import Foundation
         let wrapped = CaptionLayout(font: face, size: 115, share: 1).wrapped(wide)
         expect(wrapped == "\"One more window,\none more window.\"", "split at the clause: \(wrapped)")
         expect(CaptionLayout(font: face, size: 60, share: 1).wrapped(wide) == wide, "a line that already fits")
+        // Measured in a finished video: the title holds a line of 2816 and breaks one of 2876. These two are 2794 and 2924 wide.
+        expect(CaptionLayout(font: face, size: 86, share: 1).wrapped(wide) == wide, "a line the title holds stays whole")
+        expect(CaptionLayout(font: face, size: 90, share: 1).wrapped(wide) == wrapped, "a line the title would break is broken at the clause")
         let portrait = CaptionStyle.share(width: 1080, height: 1920)
         expect(CaptionLayout(font: face, size: 60, share: portrait).wrapped(wide) == wrapped, "a narrower frame")
         let branding = String(repeating: "W", count: 45)
@@ -222,7 +225,10 @@ import Foundation
         expect(rendered.contains("<text>\(TitleArchive.xmlEscaped(wrapped))</text>"), "the scene contains a line break")
         expect(rendered.contains("<scenenode name=\"\(TitleArchive.xmlEscaped(wide))\""), "the scene name has no break")
         expect(rendered.contains("offset=\"0\" length=\"\(wrapped.utf16.count)\"/>"), "style covers both lines")
-        expect(rendered.components(separatedBy: "name=\"Line Spacing\" id=\"404\"").dropFirst().filter { $0.prefix(90).contains("value=\"6\"") }.count == 2, "both spacing values")
+        func gaps(_ scene: String) -> [String] {
+            scene.components(separatedBy: "name=\"Line Spacing\" id=\"404\"").dropFirst().map { attribute("<p" + $0, "<p", "value") ?? "none" }
+        }
+        expect(gaps(rendered).count == 2 && gaps(rendered) == gaps(scene(of: data).first ?? ""), "two lines stand as far apart as in the title itself: \(gaps(rendered))")
         let parent = try BinaryPlist.read(balanced).dict ?? [:]
         let placed = try KeyedArchive(data: parent["ffpasteboardobject"]?.data ?? Data())
         expect(placed.objects.indices.contains { placed.string($0, "displayName") == wide + " - SF Outline" }, "the paste keeps its single-line title name")
