@@ -143,7 +143,7 @@ enum CaptionBuilder {
         }
     }
 
-    /// Spellings the editor prefers, as "heard: wanted". From the `captionSpellings` setting.
+    /// A word as it is looked up: "Don’t" and "don't" are one.
     private static func key(_ word: String) -> String {
         word.lowercased().replacingOccurrences(of: "’", with: "'")
     }
@@ -160,6 +160,7 @@ enum CaptionBuilder {
         return result
     }
 
+    /// Spellings the editor prefers, as "heard: wanted". From the `captionSpellings` setting.
     /// A long-lived helper can show the settings while a background edit is preparing its captions.
     private static let custom = OSAllocatedUnfairLock(initialState: normalized(UserDefaults.standard.dictionary(forKey: "captionSpellings") as? [String: String] ?? [:]))
     static var spellings: [String: String] {

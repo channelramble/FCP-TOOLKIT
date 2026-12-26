@@ -351,8 +351,8 @@ struct CaptionWorkflow {
         }
         func selection() -> [String] { fcp.selected.map { key(TimelineItem($0)) }.sorted() }
         let expected = added.map(key).sorted()
-        let selected = selection()
-        let mayReselect = selected.isEmpty || selected == [key(item)] || selected == expected
+        let chosen = fcp.selected.map(TimelineItem.init), selected = chosen.map(key).sorted()
+        let isUntouched = selected.isEmpty || selected == [key(item)] || selected == expected
         guard placed else {
             CaptionLog.note("misplaced: \(added.count) of \(titles.count) there, \(readable.count) with a place, from \(sorted.first?.start ?? "-") to \(sorted.last?.end ?? "-"), wanted from frame \(titles[0].startFrame) of \(item.start) to \(item.end)\(stands ? "" : ", where the clip is no longer")")
             // A misplaced paste is a single shift of the complete batch. A partial match could
@@ -369,7 +369,7 @@ struct CaptionWorkflow {
                 }
             }
             var removed = false
-            if mayReselect, exactBatch(), !fcp.projectName.isEmpty, sameTimeline(), current() != nil,
+            if isUntouched, exactBatch(), !fcp.projectName.isEmpty, sameTimeline(), current() != nil,
                fcp.undoTitle == "Undo Paste", fcp.select(added.map(\.element)) {
                 try await Task.sleep(nanoseconds: 200_000_000)
                 // AX items are addressed by position. Check the old titles as well as the ones
@@ -384,10 +384,12 @@ struct CaptionWorkflow {
             }
             if removed, let clip = current() { _ = fcp.select([clip]) }
             throw CaptionError(removed ? "Final Cut misplaced the captions for “\(item.name)”, so they were removed. Try again."
-                                       : "Could not verify the captions for “\(item.name)”. Check their placement in the timeline. Nothing was removed.")
+                                       : "Could not check where the captions for “\(item.name)” landed, so they were left there. If they are in the wrong place, press ⌘Z.")
         }
-        // Leave the clip selected unless the editor has moved on since the paste.
-        if mayReselect, sameTimeline() { _ = try? await goToClipStart() }
+        // Leave the clip selected unless the editor has moved on since the paste. Final Cut has the new titles selected then, and on a clip
+        // wider than the view it need not name the same ones as selected and as there. One of several is a click of the editor's.
+        let isOwn = chosen.count > 1 && chosen.allSatisfy { known[key($0)] == nil && pasted.contains(Self.oneLine($0.name)) }
+        if isUntouched || isOwn, sameTimeline() { _ = try? await goToClipStart() }
     }
 
     /// Waits for a copy as long as the balance does. One that came later would take the place of what the editor had copied.

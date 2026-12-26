@@ -14,6 +14,8 @@ final class Thing {
     weak var parent: Thing?
     /// Whether Final Cut lets another app select it, and whether it is wide enough to have a timecode.
     var isDrawn = true, hasTimecode = true
+    /// Whether the timeline names it among what is in it. What is selected is named all the same.
+    var isListed = true
     /// How long Final Cut takes to put a copy of it on the clipboard.
     var copyTakes = 0.05
     init(_ label: String, _ start: Double, _ length: Double, _ kind: Kind, _ data: Data = Data(), on parent: Thing? = nil) {
@@ -69,7 +71,7 @@ final class AXUIElement {
     }
     var children: [AXUIElement] {
         switch what {
-        case .area: return world.order.indices.map { AXUIElement(.item($0)) }
+        case .area: return world.order.indices.filter { world.order[$0].isListed }.map { AXUIElement(.item($0)) }
         case .item(let slot): return [AXUIElement(.edge(slot, true)), AXUIElement(.edge(slot, false))]
         default: return []
         }
@@ -413,7 +415,7 @@ enum CaptionFonts { static func installed(_ name: String) -> Bool { true } }
             title("\"Hello there.\"", 1200, on: clip, in: world)
             world.settles = 30
             let said = await run()
-            expect(said == "Could not verify the captions for “vo1”. Check their placement in the timeline. Nothing was removed." && world.deleted.isEmpty && world.titles.count == 3, "no timecodes for good: \(said) deleted \(world.deleted.map(\.label))")
+            expect(said == "Could not check where the captions for “vo1” landed, so they were left there. If they are in the wrong place, press ⌘Z." && world.deleted.isEmpty && world.titles.count == 3, "no timecodes for good: \(said) deleted \(world.deleted.map(\.label))")
         }
         // A paste that goes elsewhere is taken back, and only that.
         do {
@@ -437,6 +439,25 @@ enum CaptionFonts { static func installed(_ name: String) -> Bool { true } }
             world.afterPaste = { [unowned world] in world.selection = [clip]; world.playhead = 720 }
             let said = await run()
             expect(said == "Added 2 captions" && world.selection.first === clip && world.playhead == 720, "selection after the paste: \(said)")
+        }
+        // Final Cut has the new titles selected after a paste. On a clip wider than the view some of them are not in the list of what the
+        // timeline shows. The clip is what the next command is for, so it is selected again, with the playhead at its beginning.
+        for away in 0...1 {
+            let (world, _, voice) = scene()
+            world.afterPaste = { [unowned world] in
+                world.selection = world.titles
+                world.titles[0].isListed = away == 0
+                world.playhead = 188
+            }
+            let said = await run()
+            expect(said == "Added 2 captions" && world.selection.map(\.label) == [voice.label] && world.playhead == 96, "\(away) of the new titles out of sight: \(said) \(world.selection.map(\.label)) \(world.playhead)")
+        }
+        // One of several is a click of the editor's, who wants to change that one.
+        do {
+            let (world, _, _) = scene()
+            world.afterPaste = { [unowned world] in world.selection = [world.titles[1]]; world.playhead = 150 }
+            let said = await run()
+            expect(said == "Added 2 captions" && world.selection.first === world.titles[1] && world.playhead == 150, "a new title clicked after the paste: \(said) \(world.selection.map(\.label)) \(world.playhead)")
         }
         // A click can change the selection while Final Cut is drawing the pasted titles. The
         // same number of titles, even the same words at other times, is never enough to delete.
