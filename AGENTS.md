@@ -27,13 +27,14 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-26 12:52 EST.**
+**Written 2026-12-26 13:06 EST.**
 
 **Second look at 3.6.0, under way (another agent, 2026-12-26).** The owner asked for an independent check of everything the last agent did on `toolkit-name-2` ("double check the work"). Work happens on that branch, in commits after 2ab94a1. Nothing is installed or published, Final Cut is not touched.
 
 - **What held:** all 21 check groups pass on a clean export of 2ab94a1, and the checks from before that agent's work pass against the new code wherever they still compile (15 of 17 groups, the other two only differ in calls renamed on purpose). On two finished vlogs the new caption timing is as close to the author's own captions as the old one.
-- **Mended, each with checks that fail on 2ab94a1:** (1) `MixDriver.copyTimeline` left the whole timeline selected when Final Cut's window went away during the read, and gave up after one scroll or one unanswered question. (2) One emptied, repeated or misnumbered line threw a whole AI caption review away. (3) The rule about letters in common turned down right corrections of one-word captions. (4) After a paste on a clip wider than the view the new titles could stay selected. (5) Two installers at the same time put one app inside the other (older than 3.6.0).
-- **Still to look at:** the planner that was rewritten for speed, against the old one on the same shoots; an AI answer that came in full with an exit status other than 0; the line spacing of two-line captions.
+- **Mended, each with checks that fail on 2ab94a1:** (1) `MixDriver.copyTimeline` left the whole timeline selected when Final Cut's window went away during the read, and gave up after one scroll or one unanswered question. (2) One emptied, repeated or misnumbered line threw a whole AI caption review away. (3) The rule about letters in common turned down right corrections of one-word captions. (4) After a paste on a clip wider than the view the new titles could stay selected. (5) A whole AI answer was thrown away when the tool ended with an exit status other than 0 after giving it. (6) Caption lines were broken at 2580 points although the title holds 2866, and two-line captions got another line spacing than the title and the author's own captions. (7) Two installers at the same time put one app inside the other (older than 3.6.0).
+- **Compared and the same:** the planner that was rewritten for speed gives byte for byte the plans of the old one on 12,000 random shoots.
+- **Left to do:** the whole suite once more on the last commit, lessons into their sections on the branch, new signed packages with their checks.
 - The signed 3.6.0 packages of 2026-12-25 are out of date. Do not install or publish them. New ones come at the end of this work.
 
 - **Picks window.** Disabled primary clips occupy timeline time. Turn off **Keep disabled clips** for a continuous cut. This choice applies to one project. A successful proofread of identical lines can be reused from the picks folder. A new line may send the whole transcript again.
