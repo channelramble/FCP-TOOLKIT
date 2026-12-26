@@ -623,15 +623,21 @@ enum EditJudge {
         let (answer, rerouted) = try await answer(agent, instructions: readingRules, text: transcript + "\n\nCAPTIONS\n" + list.joined(separator: "\n") + "\n", form: readingForm, within: seconds)
         // If the provider reports substituting a model, keep the local wording for an explicit review.
         if fullEffort, agent.model != nil, rerouted != nil { throw Trouble(mind: agent.mind, kind: .model) }
-        // An empty list means there was nothing to correct. Missing or malformed entries mean the review failed.
-        var seen = Set<Int>()
-        guard answer.count == 1, let items = answer["fixes"] as? [[String: Any]], items.allSatisfy({ item in
-            guard item.count == 2, let n = item["n"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-                  let number = Int(n.stringValue), (1...lines.count).contains(number), seen.insert(number).inserted,
-                  let text = item["text"] as? String else { return false }
-            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }) else { throw Trouble(mind: agent.mind, kind: .unread) }
-        return fixes(from: answer, for: lines.map(\.text))
+        // An empty list means there was nothing to correct, and another form that the review failed.
+        guard answer.count == 1, let items = answer["fixes"] as? [Any] else { throw Trouble(mind: agent.mind, kind: .unread) }
+        // One entry of no use does not spoil the others. Over a hundred captions a line is emptied now and then, or answered twice, and
+        // the review took up to a quarter of an hour. Only when nothing in it is of use has it failed.
+        var wordings = [Int: Set<String>]()
+        for item in items {
+            guard let item = item as? [String: Any], item.count == 2, let n = item["n"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  let number = Int(n.stringValue), (1...lines.count).contains(number), let text = item["text"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            wordings[number, default: []].insert(text)
+        }
+        // With two different wordings for one line, neither can be believed.
+        let clear = wordings.compactMap { number, texts in texts.count == 1 ? ["n": number, "text": texts.first!] as [String: Any] : nil }
+        guard items.isEmpty || !clear.isEmpty else { throw Trouble(mind: agent.mind, kind: .unread) }
+        return fixes(from: ["fixes": clear], for: lines.map(\.text))
     }
 
     /// The new wordings that can be believed. One with many words more or fewer is a retelling and would not fit the sound, and
@@ -670,7 +676,12 @@ enum EditJudge {
                   max(original.count, corrected.count) <= 128 else { return }
             func spoken(_ line: String) -> String { line.lowercased().filter { $0.isLetter || $0.isNumber } }
             let before = spoken(original), after = spoken(corrected)
-            guard !after.isEmpty, after.difference(from: before).count * 2 <= before.count + after.count else { return }
+            guard !after.isEmpty else { return }
+            // A word misheard can have hardly a letter in common with the right one, as "dogs" with "doxxed". In a caption of a word
+            // or two there is nothing else to match. So one word may stand for one other, as long as they are of about one length.
+            let changed = new.count == old.count ? zip(old, new).map { (spoken($0), spoken($1)) }.filter { $0 != $1 } : []
+            let isOneWord = changed.count == 1 && max(changed[0].0.count, changed[0].1.count) <= 2 * min(changed[0].0.count, changed[0].1.count) + 2
+            guard isOneWord || after.difference(from: before).count * 2 <= before.count + after.count else { return }
             found[number - 1] = corrected
         }
     }

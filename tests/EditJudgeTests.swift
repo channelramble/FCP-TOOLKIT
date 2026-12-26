@@ -206,6 +206,9 @@ import AppKit
             expect(!changes("There goes \(marker)", "There goes Lee!"), "near punctuation the mask still counts: \(marker)")
         }
         expect(!changes("Go.", "Buy my app!"), "a short title cannot become an unrelated phrase")
+        // In a caption of a word or two hardly a letter may be left of the one that was misheard. One word for one word is no retelling.
+        expect(changes("dogs.", "doxxed.") && changes("Xanon.", "Santa.") && changes("Eight.", "Ate.") && changes("No dogs!", "No, doxxed!"), "a caption of one word can be misheard as well")
+        expect(!changes("Go.", "Subscribe.") && !changes("Go now.", "Buy this.") && !changes("Hi.", "\u{4F60}\u{597D}\u{4E16}\u{754C}\u{4F60}\u{597D}\u{4E16}\u{754C}"), "nor is one word a place for another several times as long")
         expect(!changes("That sounds good!", "They said nothing."), "a completely different sentence")
         expect(!changes("That sounds good!", "That sounds " + String(repeating: "w", count: 500)), "one word cannot turn into a page")
         expect(!changes("That sounds good!", "That sounds \u{202E}good!"), "a reversal control must not change what is seen")
@@ -600,6 +603,22 @@ import AppKit
             expect(fix == [0: "Hello!"] && values("-m") == ["gpt-6.3-astra"] && efforts == ["model_reasoning_effort=\(level)"], "Codex captions at \(level): \(got("told"))")
             expect(got("asked").hasPrefix(EditJudge.readingRules) && got("form") == EditJudge.readingForm, "the same reading rules and form for Codex")
         }
+        // Over a hundred captions one entry can be of no use: a line emptied, a number that is none, one line answered twice. The review took
+        // up to a quarter of an hour, and what else it found is right all the same.
+        let three = ["Hello", "a case made of letter", "pass me the cable"].map { EditJudge.Line(recording: 0, second: 1, text: $0) }
+        let good = #"{"n":2,"text":"a case made of leather"}"#
+        for (one, what) in [(#"{"n":1,"text":""}"#, "a line emptied"), (#"{"n":9,"text":"Hello!"}"#, "a line there is not"), (#"{"n":0,"text":"Hello!"}"#, "counted from nought"),
+                            (#"{"n":1,"text":"Hello!"},{"n":1,"text":"Yellow!"}"#, "a line answered in two ways"), ("null", "nothing"), (#"{"n":1}"#, "half an entry"),
+                            (#"{"n":true,"text":"Hello!"}"#, "no number"), (#"{"n":1,"text":"Hello!","time":99}"#, "more than was asked for")] {
+            for list in ["\(one),\(good)", "\(good),\(one)"] {
+                put("{\"fixes\":[\(list)]}", "answer")
+                let fix = try? await EditJudge.proofread(astra, three, transcript: transcript, fullEffort: true, within: 20)
+                expect(fix == [1: "a case made of leather"], "\(what) takes the other corrections with it: \(String(describing: fix))")
+            }
+        }
+        put("{\"fixes\":[\(good),\(good)]}", "answer")
+        let again = try? await EditJudge.proofread(astra, three, transcript: transcript, fullEffort: true, within: 20)
+        expect(again == [1: "a case made of leather"], "said twice in the same words: \(String(describing: again))")
         for bad in [#"{"fixes":[],"another":"wrong"}"#, #"{"fixes":[{"n":1,"text":"Hello!","time":99}]}"#,
                     #"{}"#, #"{"fixes":{}}"#, #"{"fixes":[null]}"#, #"{"fixes":[{"n":true,"text":"Hello!"}]}"#, #"{"fixes":[{"n":2,"text":"Hello!"}]}"#,
                     #"{"fixes":[{"n":1,"text":" "}]}"#, #"{"fixes":[{"n":1,"text":"Hello!"},{"n":1,"text":"Hello?"}]}"#] {
