@@ -620,7 +620,7 @@ enum EditJudge {
         var agent = agent
         if !fullEffort { agent.effort = agent.effort.modest }
         let list = lines.enumerated().map { "\($0.offset + 1). [clip \($0.element.recording + 1), \(String(format: "%.1f", $0.element.second))] \($0.element.text.split(whereSeparator: \.isWhitespace).joined(separator: " "))" }
-        let (answer, rerouted) = try await answer(agent, instructions: readingRules, text: transcript + "\n\nCAPTIONS\n" + list.joined(separator: "\n") + "\n", form: readingForm, within: seconds)
+        let (answer, rerouted) = try await answer(agent, instructions: readingRules, text: transcript + "\n\nCAPTIONS\n" + list.joined(separator: "\n") + "\n", form: readingForm, within: seconds, mustEndWell: true)
         // If the provider reports substituting a model, keep the local wording for an explicit review.
         if fullEffort, agent.model != nil, rerouted != nil { throw Trouble(mind: agent.mind, kind: .model) }
         // An empty list means there was nothing to correct, and another form that the review failed.
@@ -738,9 +738,12 @@ enum EditJudge {
 
     /// Puts a question to a tool and gives its answer, in the form asked for. One whose sign-in has run out notices it only here, and the
     /// window has to know of it the next time.
-    private static func answer(_ agent: Agent, instructions: String, text: String, form: String, within seconds: Double) async throws -> Answer {
+    ///
+    /// An answer that is there in full and in the form asked for counts also when the tool fell over on its way out: for a cut it has thought
+    /// up to an hour, and there is nothing to put in its place. With `mustEndWell` it does not. Captions have the words that were heard.
+    private static func answer(_ agent: Agent, instructions: String, text: String, form: String, within seconds: Double, mustEndWell: Bool = false) async throws -> Answer {
         do {
-            let answer = try await put(agent, instructions: instructions, text: text, form: form, within: seconds)
+            let answer = try await put(agent, instructions: instructions, text: text, form: form, within: seconds, mustEndWell: mustEndWell)
             setLack(nil, agent.mind)
             return answer
         } catch let trouble as Trouble {
@@ -749,7 +752,7 @@ enum EditJudge {
         }
     }
 
-    private static func put(_ agent: Agent, instructions: String, text: String, form: String, within seconds: Double) async throws -> Answer {
+    private static func put(_ agent: Agent, instructions: String, text: String, form: String, within seconds: Double, mustEndWell: Bool) async throws -> Answer {
         let mind = agent.mind
         func trouble(_ kind: Trouble.Kind) -> Trouble { Trouble(mind: mind, kind: kind) }
         let model = agent.model.flatMap { reported($0, mind) }
@@ -790,7 +793,7 @@ enum EditJudge {
                 let settings = (try? String(contentsOf: codexHome.appendingPathComponent("config.toml"), encoding: .utf8)) ?? ""
                 if let store = settings.firstMatch(of: #/(?m)^\s*(cli_auth_credentials_store\s*=\s*"\w+")/#) { arguments += ["-c", String(store.1)] }
                 let (status, errors) = try await run(arguments + ["-"])
-                if status == 0, let answer = object(in: papers.answer) { return (answer, answered(agent.model, beginning: Self.text(of: papers.errors, isStart: true), end: Self.text(of: papers.errors))) }
+                if status == 0 || !mustEndWell, let answer = object(in: papers.answer) { return (answer, answered(agent.model, beginning: Self.text(of: papers.errors, isStart: true), end: Self.text(of: papers.errors))) }
                 throw status == 0 ? trouble(.unread) : failure(status, errors)
             }
 
@@ -804,7 +807,7 @@ enum EditJudge {
                 if let model = agent.model { arguments += ["--model", model] }
                 let (status, errors) = try await run(arguments, more: more)
                 guard let object = object(in: papers.output) else { throw failure(status, errors) }
-                if status == 0, object["is_error"] as? Bool != true, let answer = object["structured_output"] as? [String: Any] { return (answer, answered(agent.model, object["modelUsage"])) }
+                if status == 0 || !mustEndWell, object["is_error"] as? Bool != true, let answer = object["structured_output"] as? [String: Any] { return (answer, answered(agent.model, object["modelUsage"])) }
                 // Its troubles come as an answer in words. Without one, what it wrote is an answer in the wrong form.
                 guard object["is_error"] as? Bool == true, (object["subtype"] as? String)?.contains("structured_output") != true else { throw trouble(.unread) }
                 throw failure(0, object["result"] as? String ?? (object["errors"] as? [String])?.last ?? "")

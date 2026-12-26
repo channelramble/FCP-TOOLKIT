@@ -505,6 +505,22 @@ import AppKit
         let isTidy = await comes(within: 5) { leftovers().isEmpty && openFiles() == before }
         expect(isTidy, "nothing is left behind: \(leftovers()), \(openFiles() - before) open files")
 
+        // A tool that falls over on its way out, with its answer there in full. For a cut it has thought up to an hour.
+        put("yes", "interrupted")
+        for (mind, answer) in [(EditJudge.Mind.claude, "{\"type\":\"result\",\"structured_output\":\(kept)}"), (.codex, kept)] {
+            put(answer, "answer")
+            result = await ask(mind)
+            expect(isKept(result), "\(mind) ended badly after a whole answer: \(result)")
+            // Half an answer is none, and neither is one that says itself that it failed.
+            put(String(answer.dropLast(4)), "answer")
+            result = await ask(mind)
+            expect(trouble(result) != nil, "\(mind) ended in the middle of its answer: \(result)")
+        }
+        put("{\"type\":\"result\",\"is_error\":true,\"result\":\"Out of tea\",\"structured_output\":\(kept)}", "answer")
+        result = await ask(.claude)
+        expect(trouble(result) == .other("Out of tea"), "an answer that calls itself a failure: \(result)")
+        put(nil, "interrupted")
+
         // Captions to read over: numbered, each on one line, with the place.
         put("{\"structured_output\":{\"fixes\":[{\"n\":2,\"text\":\"2. a case made of leather\"}]}}", "answer")
         let fixes = try? await EditJudge.proofread(.init(mind: .claude), [.init(recording: 0, second: 1.25, text: "Hello"), .init(recording: 2, second: 61, text: "a case\nmade of letter")], transcript: transcript)
