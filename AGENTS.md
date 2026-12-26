@@ -27,9 +27,15 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-25 22:34 EST.**
+**Written 2026-12-26 12:39 EST.**
 
-**Toolkit maintenance.** Completed on toolkit-name-2 at 2ab94a1, 3.6.0 build 29. Signed on the test Mac. All 21 offline groups passed with 1,500 simulated shoots. Separate timing stress test across eight frame rates and both modes covered 80,000 sequences with no lost, overlapping or out-of-clip text. Both package layouts matched this commit and the signed app byte for byte. The installer matrix, signature checks against four prior builds, simulated manual-install conflict and signed rollback passed. The developer probe compiled. No installation, release or live provider requests. Next, verify the factory Motion title, notification, real Accessibility, caption rendering, Services and both edit modes on a scratch project when the owner gives the word. Refresh this section every ten minutes during work and at handoff.
+**Second look at 3.6.0, under way (another agent, 2026-12-26).** The owner asked for an independent check of everything the last agent did on `toolkit-name-2` ("double check the work"). Work happens on that branch. Nothing is installed or published, Final Cut is not touched. What stands so far, on 2ab94a1:
+
+- All 21 check groups pass again on a clean export, and the checks from before that agent's work pass against the new code wherever they still compile (15 of 17 groups; the other two differ only in calls that were renamed on purpose).
+- On two finished vlogs the new caption timing is as close to the author's own captions as the old one, and the stricter filter for AI corrections keeps 40 of 41 real corrections.
+- **Two faults in `MixDriver.copyTimeline`, reproduced in the driver stand-in, being mended first:** (1) when Final Cut's window goes to another desktop or the screen locks during the read, the restore step is skipped and the whole timeline stays selected; (2) one scroll, or one unanswered question for the selection, ends the whole run instead of being tried again.
+- Still to look at: a review of all AI corrections thrown away for one malformed item, what stays selected after a paste, Deselect All while the browser has the keyboard, two installers at the same time, the line spacing of two-line captions.
+- The signed 3.6.0 packages of 2026-12-25 are out of date as soon as the first fix is in. Do not install or publish them.
 
 - **Picks window.** Disabled primary clips occupy timeline time. Turn off **Keep disabled clips** for a continuous cut. This choice applies to one project. A successful proofread of identical lines can be reused from the picks folder. A new line may send the whole transcript again.
 - **Timeline selection.** Selecting a title can limit Select All to titles, even when the title has scrolled out of view. Fixed in 9404364 on toolkit-name-2 with driver tests for hidden selections and changes during copying. Confirm the fix with a real editor on a scratch project before publishing.
