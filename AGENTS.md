@@ -27,15 +27,14 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-26 12:39 EST.**
+**Written 2026-12-26 12:52 EST.**
 
-**Second look at 3.6.0, under way (another agent, 2026-12-26).** The owner asked for an independent check of everything the last agent did on `toolkit-name-2` ("double check the work"). Work happens on that branch. Nothing is installed or published, Final Cut is not touched. What stands so far, on 2ab94a1:
+**Second look at 3.6.0, under way (another agent, 2026-12-26).** The owner asked for an independent check of everything the last agent did on `toolkit-name-2` ("double check the work"). Work happens on that branch, in commits after 2ab94a1. Nothing is installed or published, Final Cut is not touched.
 
-- All 21 check groups pass again on a clean export, and the checks from before that agent's work pass against the new code wherever they still compile (15 of 17 groups; the other two differ only in calls that were renamed on purpose).
-- On two finished vlogs the new caption timing is as close to the author's own captions as the old one, and the stricter filter for AI corrections keeps 40 of 41 real corrections.
-- **Two faults in `MixDriver.copyTimeline`, reproduced in the driver stand-in, being mended first:** (1) when Final Cut's window goes to another desktop or the screen locks during the read, the restore step is skipped and the whole timeline stays selected; (2) one scroll, or one unanswered question for the selection, ends the whole run instead of being tried again.
-- Still to look at: a review of all AI corrections thrown away for one malformed item, what stays selected after a paste, Deselect All while the browser has the keyboard, two installers at the same time, the line spacing of two-line captions.
-- The signed 3.6.0 packages of 2026-12-25 are out of date as soon as the first fix is in. Do not install or publish them.
+- **What held:** all 21 check groups pass on a clean export of 2ab94a1, and the checks from before that agent's work pass against the new code wherever they still compile (15 of 17 groups, the other two only differ in calls renamed on purpose). On two finished vlogs the new caption timing is as close to the author's own captions as the old one.
+- **Mended, each with checks that fail on 2ab94a1:** (1) `MixDriver.copyTimeline` left the whole timeline selected when Final Cut's window went away during the read, and gave up after one scroll or one unanswered question. (2) One emptied, repeated or misnumbered line threw a whole AI caption review away. (3) The rule about letters in common turned down right corrections of one-word captions. (4) After a paste on a clip wider than the view the new titles could stay selected. (5) Two installers at the same time put one app inside the other (older than 3.6.0).
+- **Still to look at:** the planner that was rewritten for speed, against the old one on the same shoots; an AI answer that came in full with an exit status other than 0; the line spacing of two-line captions.
+- The signed 3.6.0 packages of 2026-12-25 are out of date. Do not install or publish them. New ones come at the end of this work.
 
 - **Picks window.** Disabled primary clips occupy timeline time. Turn off **Keep disabled clips** for a continuous cut. This choice applies to one project. A successful proofread of identical lines can be reused from the picks folder. A new line may send the whole transcript again.
 - **Timeline selection.** Selecting a title can limit Select All to titles, even when the title has scrolled out of view. Fixed in 9404364 on toolkit-name-2 with driver tests for hidden selections and changes during copying. Confirm the fix with a real editor on a scratch project before publishing.
