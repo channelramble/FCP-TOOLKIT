@@ -123,41 +123,21 @@ final class MixDriver {
             var failure: Error?
             var again = false
             do {
-                guard await deselect(fcp) else {
-                    throw CaptionError("Final Cut could not clear the timeline selection. Click an empty part of the timeline and try again.")
-                }
-                try Task.checkCancellation()
-                try check(fcp.projectName)
-                do {
-                    try await fcp.choose(["Edit", "Select All"], inTimeline: true)
-                } catch let error as CaptionError {
-                    // Final Cut can be slow to take the keyboard. Unless a window is in the way, or this was the last try, try again.
-                    if fcp.blockingWindow != nil || attempt == 3 { throw error }
-                    again = true
-                }
-                if !again {
-                    // A click as Final Cut settles used to turn a whole-project read into a single
-                    // clip. A growing selection is expected on a busy timeline. A shrinking one isn't.
-                    let initial = fcp.selected.count
-                    try await Task.sleep(nanoseconds: 200_000_000)
-                    let selecting = max(initial, fcp.selected.count)
-                    try await Task.sleep(nanoseconds: 500_000_000)
-                    try check(fcp.projectName)
-                    guard fcp.selected.count >= selecting else {
-                        throw CaptionError("The selection changed while reading the timeline. Try again without clicking or scrolling until the copy finishes.")
-                    }
+                if try await selectAll(in: fcp, isLast: attempt == 3) {
                     let change = pasteboard.changeCount
                     try await fcp.choose(["Edit", "Copy"])
                     for _ in 0..<80 where pasteboard.changeCount == change { try await Task.sleep(nanoseconds: 100_000_000) }
                     data = pasteboard.changeCount != change ? pasteboard.data(forType: type) : nil
-                }
+                } else { again = true }
             } catch {
                 failure = error
             }
-            // Restore even after cancellation, but never apply the old selection to a new project.
-            try check(fcp.projectName)
-            await Self.restore(before, in: fcp)
+            // However this ended, even stopped halfway, the whole timeline must not stay selected. Only another project is left
+            // alone, since what was selected before is not in there.
+            let another = showsAnother(than: fcp)
+            if !another { await Self.restore(before, in: fcp) }
             if let failure { throw failure }
+            if another { try check(fcp.projectName) }
             if again {
                 try await Task.sleep(nanoseconds: 1_000_000_000)
                 continue
@@ -166,6 +146,38 @@ final class MixDriver {
             try await Task.sleep(nanoseconds: 1_500_000_000)
         }
         throw CaptionError("Final Cut would not copy the timeline. Click in the timeline and try again.")
+    }
+
+    /// Selects everything in the timeline and gives Final Cut time to settle. False when that is worth another try.
+    private static func selectAll(in fcp: FinalCut, isLast: Bool) async throws -> Bool {
+        // Final Cut can be slow to take the keyboard. Unless a window is in the way, or this was the last try, try again.
+        func passes(_ error: CaptionError) throws { if isLast || fcp.blockingWindow != nil { throw error } }
+        if let refusal = await deselect(fcp) { try passes(refusal); return false }
+        try Task.checkCancellation()
+        try check(fcp.projectName)
+        do { try await fcp.choose(["Edit", "Select All"], inTimeline: true) } catch let error as CaptionError { try passes(error); return false }
+        // A click as Final Cut settles used to turn a whole-project read into a single clip. A growing selection is expected on
+        // a busy timeline. A shrinking one is a click, or a timeline that scrolled: only what is in view is told. Final Cut also
+        // leaves a question unanswered now and then, which looks like nothing selected. So everything is selected once more, and
+        // only an editor who goes on clicking, which leaves one clip or none, ends the run.
+        let initial = fcp.selected.count
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let most = max(initial, fcp.selected.count)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        try check(fcp.projectName)
+        let left = fcp.selected.count
+        guard left < most else { return true }
+        guard isLast else { return false }
+        if left < 2 { throw CaptionError("The selection changed while reading the timeline. Try again without clicking until the copy finishes.") }
+        return true
+    }
+
+    /// Whether Final Cut shows another project now. A window that cannot be looked for, because it went to another desktop or the
+    /// screen locked, is no other project: Final Cut still answers through what this run holds of it. Until the two were told
+    /// apart, the whole timeline stayed selected then, one stray key away from being deleted.
+    private static func showsAnother(than fcp: FinalCut) -> Bool {
+        guard let now = try? FinalCut() else { return false }
+        return now.projectName != fcp.projectName
     }
 
     /// Selects what was selected before, or nothing.
@@ -178,35 +190,38 @@ final class MixDriver {
             // A successful AX write can still leave everything selected. Check before returning.
             await Task { @MainActor in try? await Task.sleep(nanoseconds: 150_000_000) }.value
             if fcp.selected.count <= selection.count { return }
-            guard (try? FinalCut())?.projectName == fcp.projectName else { return }
+            guard !showsAnother(than: fcp) else { return }
         }
         await deselect(fcp)
     }
 
+    /// Clears the selection. Gives what Final Cut said when it would not, and nil once nothing is selected.
+    ///
     /// AX can acknowledge a clear without changing anything. Give focus time to move from
-    /// the browser and use Final Cut's own menu if it still has something to deselect.
+    /// the browser and use Final Cut's own menu if it still has something to deselect. That command goes to
+    /// whatever has the keyboard, so the timeline gets it first, or the browser's selection would be cleared.
     /// Cleanup also runs after cancellation, so it needs an uncancelled task.
     @discardableResult
-    private static func deselect(_ fcp: FinalCut) async -> Bool {
+    private static func deselect(_ fcp: FinalCut) async -> CaptionError? {
         _ = fcp.select([])
         return await Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 150_000_000)
             let path = ["Edit", "Deselect All"]
-            let enabled = (fcp.menuItem(path)?.attribute("AXEnabled") as? NSNumber)?.boolValue == true
-            if enabled || !fcp.selected.isEmpty {
-                guard (try? FinalCut())?.projectName == fcp.projectName else { return false }
-                do { try await fcp.choose(path) } catch {
-                    // AX may have completed the clear while the command was being validated.
-                    return fcp.blockingWindow == nil && fcp.selected.isEmpty &&
-                        (fcp.menuItem(path)?.attribute("AXEnabled") as? NSNumber)?.boolValue == false
-                }
-                for _ in 0..<6 {
-                    try? await Task.sleep(nanoseconds: 50_000_000)
-                    if fcp.selected.isEmpty { return true }
-                }
-                return false
+            let refusal = CaptionError("Final Cut could not clear the timeline selection. Click an empty part of the timeline and try again.")
+            func isOffered() -> Bool { (fcp.menuItem(path)?.attribute("AXEnabled") as? NSNumber)?.boolValue == true }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard isOffered() || !fcp.selected.isEmpty else { return nil }
+            guard !showsAnother(than: fcp) else { return refusal }
+            do { try await fcp.choose(path, inTimeline: true) } catch {
+                // AX may have completed the clear while the command was being validated.
+                if fcp.blockingWindow == nil, fcp.selected.isEmpty, !isOffered() { return nil }
+                // It names the window that is in the way, when there is one.
+                return error as? CaptionError ?? refusal
             }
-            return true
+            for _ in 0..<6 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                if fcp.selected.isEmpty { return nil }
+            }
+            return refusal
         }.value
     }
 
