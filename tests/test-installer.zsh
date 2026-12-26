@@ -12,6 +12,8 @@
 # the programs that would reach this Mac's settings or start something are replaced, by small scripts: `defaults` sends
 # each domain to a file in the case's home and then runs the real one, `open` writes down what it was asked to start.
 set -uo pipefail
+# With a certificate to sign with the installer builds a missing app itself. The Macs in here have none.
+unset FCP_TOOLKIT_SIGN_ID FCP_AUDIO_MASTER_SIGN_ID
 if (( $# != 2 )); then print -u2 'Usage: test-installer.zsh Subtitle.moti "FCP Toolkit.app"'; exit 2; fi
 moti=${1:A}; built=${2:A}; repo=${0:A:h:h}
 [[ -f "$moti" && -d "$built" ]] || { print -u2 'The template or the app is not there.'; exit 2; }
