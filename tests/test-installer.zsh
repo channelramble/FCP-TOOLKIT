@@ -99,8 +99,8 @@ run() {
   # Only where something is refused: nothing in a sandbox may run `ps`, which the installer asks where a helper runs from.
   if (( $# )); then refuses=(/usr/bin/sandbox-exec -f "$case/rules.sb"); fi
   HOME="$case/home" FINAL_CUT_APP="${WITHOUT_FINAL_CUT:-$case/Final Cut Pro.app}" FCP_TOOLKIT_NO_MODEL=1 \
-    $refuses "$case/release/Install.command" >> "$case/output" 2>&1
-  print $? > "$case/status"
+    $refuses "$case/release/Install.command" >> "$case/output${WINDOW:-}" 2>&1
+  print $? > "$case/status${WINDOW:-}"
 }
 # What macOS does for a folder of another app that Terminal may not look into: the files are there, and cannot be read.
 closed() { print "(deny file-read* file-write* (subpath \"$root/$1/home/Library/Containers/$id\"))(allow file-read-metadata (subpath \"$root/$1/home/Library/Containers/$id\"))"; }
@@ -146,6 +146,7 @@ prepare behind;   settings behind;  there behind 3.3.0; /bin/chmod 555 "$root/be
 prepare closed;   settings closed
 prepare alone;    settings alone;   /bin/rm -rf "$root/alone/release/"{Style,Helper,Title}
 prepare source;   settings source;  /bin/rm -rf "$root/source/release/Helper/$app"
+prepare double;   settings double
 prepare options;  settings options; print 'setopt noclobber' > "$root/options/home/.zshenv"
 # The installed helper is at work: itself, the process that holds the speech server, and the window with the picks of an edit.
 prepare running;  settings running; there running 3.3.0 Applications "$former"
@@ -209,6 +210,8 @@ run closed "(deny file-read-data (subpath \"$root/closed/release\"))(allow file-
 run alone &
 run source &
 { run options; run options; } &
+# Double-clicked twice: two windows, one of which begins a moment later.
+for window in 1 2; do WINDOW=$window run double & done
 run running &
 run updated &
 for case in named same ahead private1 private9 spread names names2 first beside2 behind2 second stranger; do run $case & done
@@ -297,6 +300,12 @@ status_is behind2 0; helper_in behind2 home/Applications; only_in behind2 Applic
 # Another product of that name stays, and one macOS does not let Terminal remove is no reason to stop.
 status_is stranger 0; helper_in stranger Applications; says stranger 'it is not a version of this helper'; [[ -d "$root/stranger/Applications/$former" ]] || fail stranger 'another app was removed'
 status_is stuck 0; helper_in stuck Applications; version_in stuck Applications "$release"; says stuck 'It is not used any more'; says stuck 'Done.'
+
+# Of two installers at the same time one does the work. Both at once put one app inside the other, which macOS does not trust.
+helper_in double Applications; only_in double Applications "$app"; only_in double "Applications/$app" Contents
+[[ "$(/bin/cat "$root"/double/status[12] | /usr/bin/sort | /usr/bin/tr -d '\n')" == 01 ]] || fail double "the two windows ended with $(/bin/cat "$root"/double/status[12] | /usr/bin/tr '\n' ' ')"
+[[ "$(/bin/cat "$root"/double/output[12] | /usr/bin/grep -Fc 'being installed in another window already')" == 1 ]] || fail double 'one of the windows should leave it to the other'
+[[ "$(/bin/cat "$root"/double/output[12] | /usr/bin/grep -Fc 'Done. You can close this window.')" == 1 ]] || fail double 'one of the windows should install it'
 
 # An option the person set for their own shell.
 status_is options 0; helper_in options Applications; silent options 'file exists'

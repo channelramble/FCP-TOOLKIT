@@ -67,6 +67,18 @@ if [[ -z "$factory" ]]; then
   exit 1
 fi
 
+# Double-clicked twice, two of these put one helper app inside the other, and macOS trusts neither of them then. So the
+# second leaves it to the first. The lock goes when the first one ends, however it does. Without a place for it there is none.
+lock="$HOME/Library/Caches/com.channelramble.fcp-toolkit.installing"
+if { /bin/mkdir -p "${lock:h}" && /usr/bin/touch "$lock" && zmodload zsh/system; } 2>/dev/null; then
+  taken=0
+  zsystem flock -t 0.2 "$lock" 2>/dev/null || taken=$?
+  if (( taken == 2 )); then
+    print -u2 'FCP Toolkit is being installed in another window already. This one has done nothing, and you can close it.'
+    exit 1
+  fi
+fi
+
 # ---------------------------------------------------------------- What the commands need. A failure here stops it.
 installed=0
 work=$(/usr/bin/mktemp -d -t FCPToolkitStart)
