@@ -27,9 +27,9 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-26 18:54 EST.**
+**Written 2026-12-26 19:02 EST.**
 
-**One agent is at work (2026-12-26, from 18:08).** The owner gave the go-ahead for the live test: "go for it, test in final cut pro." A video job for the owner comes first (finished but for the upload), and 3.6.0 (30) runs as a test copy beside the installed 3.5.2, on scratch projects only. State 18:56: balance, a second balance (nothing left to do) and Undo work in the real Final Cut 13.0.1 on the synthetic project. Next: captions, music, echo, the windows, the Services entries. Nothing gets installed or published before their yes. If this is older than an hour, assume it has stopped.
+**One agent is at work (2026-12-26, from 18:08).** The owner gave the go-ahead for the live test: "go for it, test in final cut pro." A video job for the owner comes first (finished but for the upload), and 3.6.0 (30) runs as a test copy beside the installed 3.5.2, on scratch projects only. State 19:04: in the real Final Cut 13.0.1 these are right: balance, a second balance (nothing left to do), Undo (every value as before), captions on a short clip, a long one and a voice-over, and where a caption's line breaks (one line up to 2849 points, two balanced ones from 2852, also in upright projects; new probe mode `captions`, not pushed yet). Next: the timeline read with captions selected, music, echo, the windows, an edit with a stand-in, the Services entries. Nothing gets installed or published before their yes. If this is older than an hour, assume it has stopped.
 
 **Second look at 3.6.0, finished (another agent, 2026-12-26).** The owner asked for an independent check of everything the last agent did on `toolkit-name-2` ("double check the work"). It is done, in commits after 2ab94a1, and nothing runs any more. Nothing was installed or published, and Final Cut was not touched.
 
