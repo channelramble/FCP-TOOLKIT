@@ -29,7 +29,7 @@
 <!-- now -->
 **Written 2026-12-26 20:23 EST.**
 
-**Nobody is at work (2026-12-26, 20:30). The live test of 3.6.0 is done, and build 31 waits for the owner's yes: first to be installed, then to be published.** They had asked for the test: "go for it, test in final cut pro." Nothing was installed or published, and the 3.5.2 on their Mac is as it was.
+**Nobody is at work (2026-12-26, 20:25). The live test of 3.6.0 is done, and build 31 waits for the owner's yes: first to be installed, then to be published.** They had asked for the test: "go for it, test in final cut pro." Nothing was installed or published, and the 3.5.2 on their Mac is as it was.
 
 - **3.6.0 is build 31 now**, on `toolkit-name-2` (6aef685, all pushed). Tried in Final Cut 13.0.1 on synthetic projects in a scratch library, every command from the real Services menu, with the very app that is in the packages. What was seen is in that branch's `AGENTS.md` under "Where things stand".
 - **Two faults found there and mended, each with a check that fails on the code before.** Both came with the first command after a while, when macOS has to start the helper for it, and both are in 3.5.x too: (1) the window came up while Final Cut kept the keyboard, so a level typed at once, or Return, went into the timeline. (2) With the window open for longer than eight seconds the helper went as soon as it closed, and nobody saw what came of the answer. Why, with the measurements: "Hard-won facts" there.
