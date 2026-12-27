@@ -6,6 +6,9 @@ import AppKit
 /// swiftc -parse-as-library Helper/Sources/LevelsDialog.swift tests/WindowTests.swift -o <x> && <x>
 final class Provider: NSObject {}
 
+/// Which program counts as Final Cut here.
+nonisolated(unsafe) var finalCutIDs = Set<String>()
+
 @main struct WindowTests {
     /// The second process: sends one request to the port of the first and says how that went. macOS names the port of a
     /// program without a bundle after the program.
@@ -56,6 +59,21 @@ final class Provider: NSObject {}
         let ours = ask(during: { $0.answer() })
         check(ours.0 == 0, "a command chosen while a window is up gets through at once (\(ours.0))")
         check(ours.1 == .alertSecondButtonReturn, "the window still gives the answer that was clicked")
+        // Final Cut starts the helper in the background, and macOS gives such a program the keyboard only once it has a window on the screen.
+        // The wish has to come again then, or what is typed goes into the timeline. It is only counted here: nobody's keyboard is taken.
+        nonisolated(unsafe) var wishes = 0
+        if let method = class_getInstanceMethod(NSApplication.self, NSSelectorFromString("activateIgnoringOtherApps:")) {
+            let count: @convention(block) (AnyObject, Bool) -> Void = { _, _ in MainActor.assumeIsolated { if NSApp.windows.contains(where: \.isVisible) { wishes += 1 } } }
+            method_setImplementation(method, imp_implementationWithBlock(count))
+        }
+        if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+            finalCutIDs = [front]
+            _ = ask(during: { $0.answer() })
+            check(wishes > 0, "with Final Cut in front, a window that is on the screen asks for the keyboard")
+            (finalCutIDs, wishes) = ([], 0)
+            _ = ask(during: { $0.answer() })
+            check(wishes == 0, "an editor who has gone on to another program keeps the keyboard (\(wishes))")
+        } else { print("Note: no program is in front, so nobody could be asked for the keyboard.") }
         // The keys of a text field are those of a menu, which nobody sees here.
         let edit = NSApp.mainMenu?.items.compactMap(\.submenu).first
         check(edit?.items.first { $0.keyEquivalent == "v" }?.action == #selector(NSText.paste(_:)) && edit?.items.count == 6, "⌘V works in the fields of a window")

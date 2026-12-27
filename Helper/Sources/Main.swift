@@ -62,6 +62,8 @@ final class CaptionService: NSObject, NSApplicationDelegate {
     private var review: (window: any ReviewHandle, style: EditStyle, place: URL, isAgain: Bool)?
     /// Opens that window. The checks put a stand-in in here.
     var newReview: (URL, @escaping @MainActor (ReviewRun.End) -> Void) -> (any ReviewHandle)? = { ReviewRun($0, ended: $1) }
+    /// Asks for the look of new captions. The checks put a stand-in in here as well.
+    var askCaptions: (CaptionStyle) -> CaptionStyle? = { CaptionStyleDialog.ask($0) }
     /// How long an edit may take to stop.
     var stopsWithin: TimeInterval = 20
     /// For runs from the command line that must not put a window on the screen, and for those that ask nothing and still show the picks.
@@ -77,6 +79,8 @@ final class CaptionService: NSObject, NSApplicationDelegate {
     private var leftBehind = false
     /// How long the helper stays running with nothing to do, once it has served a command. The checks set less.
     static var linger: TimeInterval = 900
+    /// And when nobody has asked it for anything.
+    static var unasked: TimeInterval = 8
 
     /// The updater checks a staged copy while the installed helper is still serving commands.
     /// Never register that copy with Services, watch the editor, or expire saved picks.
@@ -338,9 +342,15 @@ final class CaptionService: NSObject, NSApplicationDelegate {
                 let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                 _ = AXIsProcessTrustedWithOptions(prompt)
             }
-            // A launch from Finder or the installer has nothing to do.
-            if job == nil { quit(after: 8) }
+            launched()
         }
+    }
+
+    /// The end of a launch that names no command. From Finder or the installer there is nothing to do. When the launch is for a command from
+    /// the Services menu, macOS hands that over first: it can have its window up by now, or be done already.
+    func launched() {
+        guard job == nil, edit == nil, !asking else { return }
+        quit(after: fromService ? Self.linger : Self.unasked)
     }
 
     @objc(quoteCaptions:userData:error:)
@@ -402,7 +412,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         asking = true
         exit?.invalidate()
         DispatchQueue.main.async { [self] in
-            let chosen = CaptionStyleDialog.ask(CaptionStyle.saved)
+            let chosen = askCaptions(CaptionStyle.saved)
             asking = false
             if let chosen {
                 chosen.save()
@@ -839,7 +849,9 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         // A helper that has put an update in its own place is the old version, and does not stay around. Nor does one that is
         // stuck, beyond its last message.
         exit = Timer.scheduledTimer(withTimeInterval: replaced ? min(seconds, 4.3) : isStuck ? min(seconds, 12) : seconds, repeats: false) { _ in
-            Task { @MainActor in if self.job == nil { self.leave() } }
+            // At once, and not as a task: one would wait until an open window has its answer, and `leave` would find nothing to stay for. It took
+            // the message with it that says what came of the answer.
+            MainActor.assumeIsolated { if self.job == nil { self.leave() } }
         }
         // After a command is the time to look for an update: once a day, in the background, and it only goes in
         // when the helper quits.

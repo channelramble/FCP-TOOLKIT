@@ -41,8 +41,20 @@ extension NSAlert {
         }
         let turn = Timer(timeInterval: 0.2, repeats: true) { _ in MainActor.assumeIsolated { letCommandsIn() } }
         RunLoop.main.add(turn, forMode: .modalPanel)
+        // Final Cut starts the helper in the background, and macOS turns down a program's wish for the keyboard as long as it has no window on
+        // the screen (27.2: "Rejecting the request … due to the activation count being 0"). So the first command after a while had its window up
+        // and Final Cut kept the keyboard: a level that was typed at once, or Return, went into the timeline. Once the window is there the wish
+        // is granted. Not when the editor has gone on to another program meanwhile: that one keeps what is typed.
+        var wishes = 20
+        let keyboard = Timer(timeInterval: 0.05, repeats: true) { [window] timer in MainActor.assumeIsolated {
+            guard window.isVisible else { return }
+            guard !NSApp.isActive, wishes > 0 else { timer.invalidate(); return }
+            wishes -= 1
+            if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, finalCutIDs.contains(front) { NSApp.activate(ignoringOtherApps: true) }
+        } }
+        RunLoop.main.add(keyboard, forMode: .modalPanel)
         // Once more at the end, while the helper still counts as asking (`CaptionService.asking`).
-        defer { turn.invalidate(); letCommandsIn() }
+        defer { keyboard.invalidate(); turn.invalidate(); letCommandsIn() }
         if NSApp.mainMenu == nil { NSApp.mainMenu = Self.keys() }
         return runModal()
     }
