@@ -214,10 +214,13 @@ final class Host: NSObject, NSApplicationDelegate {
         let claude = """
         #!/bin/sh
         here="$(dirname "$0")"
+        # Each account has a folder of its own, and the first one has none.
+        place="${CLAUDE_CONFIG_DIR:-$here}"
         [ "$1" = "--version" ] && { echo "$(cat "$here/version") (Claude Code)"; exit 0; }
-        [ "$1 $2" = "auth status" ] && { cat "$here/signed.json"; sleep "$(cat "$here/slow")"; exit 0; }
+        [ "$1 $2" = "auth status" ] && { cat "$place/signed.json" 2> /dev/null || echo '{"loggedIn": false}'; sleep "$(cat "$here/slow")"; exit 0; }
+        [ "$1 $2" = "auth logout" ] && { echo out >> "$here/errands"; echo "$place" >> "$here/where"; rm -f "$place/signed.json"; exit 0; }
         # Whether signing in and updating work is a matter of whether there is something to become.
-        [ "$1 $2" = "auth login" ] && { echo in >> "$here/errands"; [ -f "$here/hang" ] && { echo $$ > "$here/pid"; exec sleep 600; }; sleep 0.3; [ -f "$here/approved" ] && { cat "$here/approved" > "$here/signed.json"; echo "The lamp is lit"; exit 0; }; echo "Login failed: nobody lit the lamp" >&2; exit 1; }
+        [ "$1 $2" = "auth login" ] && { echo in >> "$here/errands"; echo "$place" >> "$here/where"; [ -f "$here/hang" ] && { echo $$ > "$here/pid"; exec sleep 600; }; sleep 0.3; [ -f "$here/approved" ] && { cat "$here/approved" > "$place/signed.json"; echo "The lamp is lit"; exit 0; }; echo "Login failed: nobody lit the lamp" >&2; exit 1; }
         [ "$1" = "update" ] && { echo update >> "$here/errands"; [ -f "$here/away" ] && mv "$0" "$0.old"; sleep "$(cat "$here/takes")"; [ -f "$here/away" ] && mv "$0.old" "$0"; [ -f "$here/newer" ] && cat "$here/newer" > "$here/version"; [ -f "$here/breaks" ] && : > "$0"; echo "Ask whoever brought the lamp"; exit 0; }
         kind=cut last= rules=
         for word in "$@"; do
@@ -226,6 +229,7 @@ final class Host: NSObject, NSApplicationDelegate {
             last="$word"
         done
         printf x >> "$here/$kind.calls"
+        echo "$place" >> "$here/$kind.who"
         { printf '%s\\n' "$@"; [ -f "$rules" ] && cat "$rules"; } > "$here/$kind.told"
         cat > "$here/$kind.asked"
         echo $$ > "$here/pid"
@@ -269,8 +273,8 @@ final class Host: NSObject, NSApplicationDelegate {
         put("0", "slow"); put("0", "thinks")
         put("{\"loggedIn\": true, \"note\": \"\(mark)\"}", "signed.json"); put("Logged in", "signed.txt")
         put("2.9.0", "version"); put("0.3", "takes")
-        UserDefaults.standard.set(nil, forKey: "edit.lack.claude")
-        for name in ["errands", "approved", "newer", "breaks", "away", "hang", "stubborn", "cut.calls", "fixes.calls", "cut.asked", "fixes.asked", "codex.asked", "pid"] { put(nil, name) }
+        for name in ["edit.lack.claude", "edit.account", "edit.accounts", "edit.computer"] { UserDefaults.standard.set(nil, forKey: name) }
+        for name in ["errands", "where", "cut.who", "fixes.who", "approved", "newer", "breaks", "away", "hang", "stubborn", "cut.calls", "fixes.calls", "cut.asked", "fixes.asked", "codex.asked", "pid"] { put(nil, name) }
     }
 
     /// What of this run is in the folder for passing things, by name or by what is written in it.
@@ -1126,6 +1130,162 @@ final class Host: NSObject, NSApplicationDelegate {
         await comes("and then the window: \(Notice.said)") { has("Cancelled.") }
         expect(done() == "update " && got("version") == "2.1.358" && minds == [[.claude, .codex, .own]] && subjects.last?.remark == nil && EditJudge.updating == nil, "one update, to its end: \(done()) \(minds)")
         expect(versions == ["2.1.358"], "the window goes by what was there before the update: \(versions)")
+    }
+
+    /// Several Claude accounts: one more is added from the window, one there is signed out again, and those of another computer are asked there.
+    /// Who they belong to is in the window and nowhere else.
+    @MainActor static func accounts() async throws {
+        let timeline = try open()
+        defer { try? timeline.close() }
+        /// What is chosen, one window after the other, what the editor does in it before, and whom it offered.
+        var answers = [EditOptions?](), does = [() -> Void](), minds = [[EditJudge.Mind]](), offered = [[String]]()
+        let helper = Helper { edit in
+            edit.ask = { _, subject, can in
+                subjects.append(subject)
+                minds.append(can)
+                offered.append(EditJudge.logins.map { "\($0.address ?? "nobody")\($0.standing.trouble == nil ? "" : ", out")" })
+                if !does.isEmpty { does.removeFirst()() }
+                return answers.isEmpty ? nil : answers.removeFirst()
+            }
+        }
+        func status(_ who: String, _ plan: String = "max_20x") -> String { "{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"\(who)@example.com\", \"planTier\": \"\(plan)\", \"note\": \"\(mark)\"}" }
+        let shelf = Toolkit.support.appendingPathComponent("Claude accounts")
+        func folders() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: shelf.path)) ?? []).sorted() }
+        func choose(_ errand: EditJudge.Errand? = nil, _ mind: EditJudge.Mind = .claude) -> EditOptions { EditOptions(mind: mind, balance: false, review: false, note: "Keep the test", errand: errand) }
+        /// One more edit. The accounts stay as they are.
+        func go(_ given: [EditOptions?], _ style: String = "tech", _ prepare: () -> Void = {}) {
+            let kept = ["edit.account", "edit.accounts", "edit.computer"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+            begin()
+            for (name, value) in kept { UserDefaults.standard.set(value, forKey: name) }
+            put(status("first"), "signed.json")
+            (answers, does, minds, offered, subjects) = (given, [], [], [], [])
+            prepare()
+            helper.edit(style)
+        }
+        func words(_ name: String) -> String { got(name).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
+        /// Everything that is said on the screen or written down, but for the window.
+        func isQuiet() -> Bool {
+            let files = kept().compactMap { try? String(contentsOf: EditReport.folder.appendingPathComponent($0), encoding: .utf8) }
+            return !(Notice.said + files + [EditJudge.state]).joined(separator: "\n").contains(#/example\.com|100\.64|someone/#)
+        }
+
+        // One more, approved in the browser. The window comes back with it chosen, and it is the one that is asked.
+        go([choose(.add), choose()]) { put(status("second", "max_5x"), "approved") }
+        await comes("one more account: \(Notice.said)") { has("“Lamps – Edit Tech” is ready") }
+        let second = EditJudge.account
+        expect(words("errands") == "in" && offered == [["first@example.com"], ["first@example.com", "second@example.com"]] && minds == Array(repeating: [.claude, .codex, .own], count: 2), "one more: \(words("errands")) \(offered) \(minds)")
+        expect(subjects.last?.remark == nil && subjects.last?.before == choose(.add) && second.isAdded && folders().count == 1 && second.folder == shelf.path + "/" + (folders().first ?? ""), "and it is chosen: \(String(describing: subjects.last?.remark)) \(second) \(folders())")
+        expect(words("where") == second.folder && words("cut.who") == second.folder && got("signed.json") == status("first"), "it is asked, and the first one is as it was: \(words("where")) \(words("cut.who"))")
+        expect(Notice.said.prefix(3) == ["Edit Tech: reading “Lamps”…", "Edit Tech: switch to the other account in your browser and approve it there. The window comes back by itself…", "Edit Tech: Claude is reading what was said. This takes a minute or two…"] && isQuiet(), "what was on the screen: \(Notice.said)")
+        let rights = second.folder.flatMap { try? FileManager.default.attributesOfItem(atPath: $0)[.posixPermissions] as? Int }
+        expect(rights == 0o700, "nobody else on this Mac can look into it: \(rights ?? 0)")
+
+        // The page in the browser was still signed in to the first one. Nothing of that is kept, and the window says what to do.
+        go([choose(.add), nil]) { put(status("first"), "approved") }
+        await comes("the same one again: \(Notice.said)") { has("Cancelled.") }
+        expect(words("errands") == "in out" && folders().count == 1 && EditJudge.account == second && offered.last == ["first@example.com", "second@example.com"], "the same one again: \(words("errands")) \(folders()) \(offered)")
+        expect(subjects.last?.remark == "That was first@example.com again, which is here already. In the browser, switch to the other account before you approve it." && isQuiet(), "and why: \(String(describing: subjects.last?.remark))")
+        // Nobody approves it.
+        go([choose(.add), nil])
+        await comes("nobody approves it: \(Notice.said)") { has("Cancelled.") }
+        expect(words("errands") == "in" && folders().count == 1 && EditJudge.account == second && subjects.last?.remark == "Nobody was signed in. Claude Code says: “Login failed: nobody lit the lamp”", "nobody approves it: \(folders()) \(String(describing: subjects.last?.remark))")
+        // The edit is stopped while the browser waits.
+        go([choose(.add), nil]) { put("", "hang") }
+        await comes("it waits: \(Notice.said)") { !got("pid").isEmpty }
+        expect(folders().count == 2, "its folder is there: \(folders())")
+        helper.edit(); helper.edit()
+        await comes("stopped: \(Notice.said)", within: 5) { Notice.said.last == "Edit Tech stopped. Nothing was changed." }
+        await comes("and nothing is left of it: \(folders())", within: 5) { folders().count == 1 }
+        expect(EditJudge.account == second && kill(pid_t(words("pid")) ?? 0, 0) != 0, "and nobody waits any more")
+
+        // Its plan is used up. The message says that there is another one, and nobody goes over to it by himself. What was heard is kept.
+        go([choose()]) { complain("You've hit your usage limit · resets 7:49am (Europe/Berlin)") }
+        await comes("used up: \(Notice.said)") { has("What was heard is kept") }
+        expect(Notice.said.last == "Your Claude plan is used up until 7:49am. What was heard is kept: choose Editing Assistant again with another account." && EditJudge.account == second && words("cut.who") == second.folder, "used up: \(Notice.said) \(words("cut.who"))")
+        go([choose()]) { does = [{ EditJudge.account = .own }] }
+        await comes("with another one: \(Notice.said)") { has("“Lamps – Edit Tech” is ready") }
+        expect(words("cut.who") == desk.path && !has("listening"), "with another one: \(words("cut.who")) \(Notice.said)")
+        // With ChatGPT there is no other one to go to.
+        EditJudge.account = second
+        expect(AIEdit.way(after: EditJudge.Trouble(mind: .codex, kind: .plan(until: nil)), .init(mind: .codex), hasOthers: true) == "to ask once more" && AIEdit.way(after: EditJudge.Trouble(mind: .claude, kind: .busy), .init(mind: .claude), hasOthers: true) == "to ask once more", "where another one is no help")
+
+        // It has to sign in once more. That is for this one, and not for the one Claude Code has by itself.
+        go([choose(.signIn), choose()]) { try? "{\"loggedIn\": false}".write(toFile: (second.folder ?? "") + "/signed.json", atomically: true, encoding: .utf8); put(status("second", "max_5x"), "approved") }
+        await comes("in once more: \(Notice.said)") { has("“Lamps – Edit Tech” is ready") }
+        expect(offered == [["first@example.com", "nobody, out"], ["first@example.com", "second@example.com"]] && minds == [[.codex, .own], [.claude, .codex, .own]] && words("where") == second.folder && words("cut.who") == second.folder && got("signed.json") == status("first"), "in once more: \(offered) \(words("where")) \(words("cut.who"))")
+
+        // It is the first one that is approved in the browser, as before. That is no way back to this one.
+        go([choose(.signIn), nil]) { try? "{\"loggedIn\": false}".write(toFile: (second.folder ?? "") + "/signed.json", atomically: true, encoding: .utf8); put(status("first"), "approved") }
+        await comes("in as the first one: \(Notice.said)") { has("Cancelled.") }
+        expect(words("errands") == "in out" && offered.last == ["first@example.com", "nobody, out"] && minds == Array(repeating: [.codex, .own], count: 2) && EditJudge.account == second && got("signed.json") == status("first"), "in as the first one: \(words("errands")) \(offered) \(minds)")
+        expect(subjects.last?.remark == "That was first@example.com again, which is here already. In the browser, switch to the other account before you approve it." && isQuiet(), "and why: \(String(describing: subjects.last?.remark))")
+
+        // Signed out again: the folder goes with it, and the one Claude Code has by itself is asked.
+        go([choose(.leave), choose()])
+        await comes("signed out: \(Notice.said)") { has("“Lamps – Edit Tech” is ready") }
+        expect(words("errands") == "out" && words("where") == second.folder && folders().isEmpty && EditJudge.account == .own && EditJudge.added.isEmpty && words("cut.who") == desk.path && offered.last == ["first@example.com"], "signed out: \(words("errands")) \(folders()) \(EditJudge.account) \(offered)")
+        expect(Notice.said.contains("Edit Tech: signing that account out. The window comes back by itself…"), "and it is said: \(Notice.said)")
+
+        // Another computer. A shell stands in for ssh, and there is nothing around it but what a shell there would have.
+        let there = desk.appendingPathComponent("there"), third = there.path + "/.claude-third"
+        for (folder, who) in [(there.path + "/own", "first"), (third, "third")] {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            for (name, text) in [("signed.json", status(who, "pro")), (".claude.json", "{}")] { try text.write(toFile: folder + "/" + name, atomically: true, encoding: .utf8) }
+        }
+        for folder in ["tmp", ".local/bin"] { try FileManager.default.createDirectory(at: there.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        func script(_ text: String, _ file: URL) throws {
+            try ("#!/bin/sh\n" + text + "\n").write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        try script("CLAUDE_CONFIG_DIR=\"${CLAUDE_CONFIG_DIR:-$HOME/own}\" exec '\(desk.path)/claude' \"$@\"", there.appendingPathComponent(".local/bin/claude"))
+        let ssh = desk.appendingPathComponent("ssh"), away = desk.appendingPathComponent("unplugged")
+        try script("[ -f '\(away.path)' ] && { echo 'ssh: connect to host 100.64.0.7 port 22: Operation timed out' >&2; exit 255; }\necho \"$@\" > '\(desk.path)/called'\nfor command in \"$@\"; do :; done\nexec env -i HOME='\(there.path)' TMPDIR='\(there.path)/tmp' PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c \"$command\"", ssh)
+        UserDefaults.standard.register(defaults: ["sshTool": ssh.path])
+        func rest() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: there.path + "/tmp")) ?? ["no folder"] }
+
+        // It is looked for, and the window comes back with its accounts. Nobody is chosen by that, because this Mac has one too.
+        go([choose(.look), choose()]) { does = [{ EditJudge.computer = "someone@100.64.0.7" }, { EditJudge.account = .init(computer: "someone@100.64.0.7", folder: third) }] }
+        await comes("on another computer: \(Notice.said)") { has("“Lamps – Edit Tech” is ready") }
+        expect(offered == [["first@example.com"], ["first@example.com", "first@example.com", "third@example.com"]] && subjects.last?.remark == "100.64.0.7 has 2 Claude accounts. Choose one under “Claude account”.", "it has two: \(offered) \(String(describing: subjects.last?.remark))")
+        expect(words("cut.who") == third && got("cut.asked").contains("So this is the new lamp") && got("cut.told").contains("Keep the test") && got("called").contains("-- someone@100.64.0.7 "), "one of them was asked there: \(words("cut.who")) \(got("called").prefix(300))")
+        expect(report().contains("Claude") && !report().contains("100.64") && rest().isEmpty && EditJudge.state == "For edits, Claude Code is asked on another computer, and Codex is on this Mac.", "nothing is left there, and nobody is named here: \(rest()) \(EditJudge.state)")
+        // The captions are read over by the same one.
+        try installTitle()
+        go([choose().with { $0.captions = true }], "vlog")
+        await comes("captions: \(Notice.said)") { has("“Lamps – Edit Vlog” is ready") }
+        expect(words("cut.who") == third && words("fixes.who") == third && rest().isEmpty && isQuiet(), "captions: \(words("cut.who")) \(words("fixes.who")) \(rest())")
+
+        // It goes to sleep while everything is listened to. The question finds nobody, and is put once more a little later.
+        go([choose()]) { does = [{ put("", "unplugged") }] }
+        await comes("away at the question: \(Notice.said)") { has("What was heard is kept") }
+        expect(Notice.said.last == "100.64.0.7 could not be reached. Is it on, and Tailscale too, if you use it? What was heard is kept: choose Editing Assistant again to ask once more." && got("cut.calls").isEmpty && projects().isEmpty, "away at the question: \(Notice.said)")
+        // The next window knows, and somebody else can be chosen. Nobody else's account is taken without a word.
+        go([choose(.look), choose(nil, .codex)])
+        await comes("still away: \(Notice.said)") { has("“Lamps – Edit Tech” is ready") }
+        expect(minds == Array(repeating: [.codex, .own], count: 2) && subjects.last?.remark == "100.64.0.7 could not be reached. Is it on, and Tailscale too, if you use it?" && got("cut.calls").isEmpty && !got("codex.asked").isEmpty && EditJudge.account.folder == third, "still away: \(minds) \(String(describing: subjects.last?.remark))")
+        put(nil, "unplugged")
+        // The one that was chosen has been signed out there.
+        try "{\"loggedIn\": false}".write(toFile: third + "/signed.json", atomically: true, encoding: .utf8)
+        go([nil])
+        await comes("signed out there: \(Notice.said)") { has("Cancelled.") }
+        expect(minds == [[.codex, .own]] && offered == [["first@example.com", "first@example.com"]] && EditJudge.standings[.claude]?.trouble?.localizedDescription == "Claude Code on 100.64.0.7 is not signed in to that account. Sign in there.", "signed out there: \(minds) \(offered)")
+
+        // The edit is stopped while the other computer thinks. Nobody thinks on there.
+        try status("third", "pro").write(toFile: third + "/signed.json", atomically: true, encoding: .utf8)
+        go([choose()]) { put("", "hang") }
+        await comes("it thinks there: \(Notice.said)") { !got("pid").isEmpty }
+        helper.edit(); helper.edit()
+        await comes("stopped: \(Notice.said)", within: 5) { Notice.said.last == "Edit Tech stopped. Nothing was changed, and what was heard so far is kept." }
+        await comes("nobody thinks on, and nothing is left: \(rest())", within: 10) { kill(pid_t(words("pid")) ?? 0, 0) != 0 && rest().isEmpty }
+
+        // No Claude Code on this Mac: then the first one there is the one that was meant.
+        EditJudge.computer = nil
+        UserDefaults.standard.register(defaults: ["claudeTool": desk.path])
+        if EditJudge.tools(.claude).isEmpty {
+            go([choose(.look), choose()]) { does = [{ EditJudge.computer = "someone@100.64.0.7" }] }
+            await comes("only there: \(Notice.said)") { has("“Lamps – Edit Tech” is ready") }
+            expect(minds == [[.codex, .own], [.claude, .codex, .own]] && subjects.last?.remark == nil && words("cut.who") == there.path + "/own" && EditJudge.account == .init(computer: "someone@100.64.0.7"), "only there: \(minds) \(String(describing: subjects.last?.remark)) \(words("cut.who")) \(EditJudge.account)")
+        }
     }
 
     /// An update that an edit before did not wait for ends while the next one copies and reads the timeline.
@@ -2563,9 +2723,11 @@ final class Host: NSObject, NSApplicationDelegate {
     @MainActor static func main() async throws {
         guard NSHomeDirectory().hasPrefix("/tmp") || NSHomeDirectory().hasPrefix("/private/tmp") else { print("Set HOME and CFFIXED_USER_HOME to a folder in /tmp first."); exit(2) }
         let parts: [(name: String, check: @MainActor () async throws -> Void)] = [
-            ("edits", edits), ("troubles", troubles), ("listening", listening), ("manners", manners), ("libraries", libraries), ("mistakes", mistakes), ("handing", handing), ("commands", commands), ("question", question), ("back", back), ("errands", errands), ("overlap", overlap), ("slowly", slowly), ("endings", endings), ("leaving", leaving), ("words", words), ("reviews", reviews),
+            ("edits", edits), ("troubles", troubles), ("listening", listening), ("manners", manners), ("libraries", libraries), ("mistakes", mistakes), ("handing", handing), ("commands", commands), ("question", question), ("back", back), ("errands", errands), ("accounts", accounts), ("overlap", overlap), ("slowly", slowly), ("endings", endings), ("leaving", leaving), ("words", words), ("reviews", reviews),
             ("anyway", reviewsAnyway), ("keeping", keeping), ("again", again),
         ]
+        // Started out of a session of Claude Code, or on a Mac where somebody has set one of these, it would go by them.
+        for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] { unsetenv(name) }
         // The rules of the styles are read from beside the program, as from the app.
         for name in ["edit-tech.md", "edit-vlog.md", "edit-model.json"] {
             let place = Bundle.main.bundleURL.appendingPathComponent(name)
@@ -2604,8 +2766,8 @@ final class Host: NSObject, NSApplicationDelegate {
         // folder, whatever HOME says. Here nothing is written there.
         if let write = class_getInstanceMethod(UserDefaults.self, NSSelectorFromString("setObject:forKey:")) {
             let nothing: @convention(block) (AnyObject, AnyObject?, NSString) -> Void = { _, value, name in
-                // Only what a question found missing of a tool is there for the next window, for as long as this runs.
-                guard name.hasPrefix("edit.lack.") else { return }
+                // Only what a question found missing of a tool, and which account is asked, is there for the next window, for as long as this runs.
+                guard ["edit.lack.", "edit.account", "edit.computer"].contains(where: name.hasPrefix) else { return }
                 var kept = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
                 kept[name as String] = value
                 UserDefaults.standard.setVolatileDomain(kept, forName: UserDefaults.argumentDomain)

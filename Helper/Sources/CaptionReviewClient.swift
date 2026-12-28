@@ -29,7 +29,15 @@ extension CaptionReviewer {
 /// explanations can go in a caption notice or the shared caption log.
 extension EditJudge.Trouble: CaptionReviewProblem {
     var localReason: String {
+        // What is wrong on another computer is put right there. Its name stays out of this.
         switch kind {
+        case .away: return "Could not reach the other computer"
+        case .shut, .strange: return "The other computer let nobody in"
+        case .closed, .gone, .start, .update, .sign: if computer != nil { return "AI review not ready on the other computer" }
+        default: break
+        }
+        switch kind {
+        case .away, .shut, .strange, .closed: return "AI review unavailable"
         case .gone: return "Install \(mind.program) for AI review"
         case .start: return "\(mind.program) could not start"
         case .update: return "Update \(mind.program) for AI review"

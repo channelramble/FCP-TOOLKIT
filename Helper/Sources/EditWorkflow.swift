@@ -296,7 +296,7 @@ struct AIEdit {
         // Somebody has to sign in first, or a tool to be brought up to date. The window comes back after it.
         while let errand = options.errand {
             borrows(.errand)
-            (minds, subject.remark) = try await getReady(options.agent, errand)
+            (minds, subject.remark) = errand.isOfAccounts ? try await arrange(errand) : try await getReady(options.agent, errand)
             subject.before = options
             // Whoever goes on in the browser would think that it has not come through.
             if subject.remark == nil, still() < 2 { status("\(style.title): \(options.agent.mind.program) is ready. The window comes back when you pause for a moment…") }
@@ -366,6 +366,8 @@ struct AIEdit {
                 minds = await EditJudge.ready()
                 try Task.checkCancellation()
                 if errand == .update, EditJudge.updating == agent.mind { return (minds, left(of: agent, "")) }
+                // It was one of several accounts that had to sign in once more, and it has become one of the others.
+                if errand == .signIn, agent.mind == .claude, let new = EditJudge.logins.first(where: { $0.account == EditJudge.account }), let again = await EditJudge.takeBack(new) { return (await EditJudge.ready(), again) }
                 // Nothing seemed to be wrong with it before either. Then it counts that this was no use.
                 next = EditJudge.errand(for: agent, EditJudge.standings) ?? EditJudge.standings[agent.mind]?.lacked.flatMap { words[$0] == nil ? nil : $0 }
                 continue
@@ -379,6 +381,27 @@ struct AIEdit {
         }
         let left = EditJudge.standings[agent.mind]?.trouble ?? (EditJudge.tool(agent.mind) == nil ? .init(mind: agent.mind, kind: .gone) : nil)
         return (minds, remark ?? left?.localizedDescription)
+    }
+
+    /// Has one more Claude account signed in, signs one out that was added, or looks for those on the other computer. Gives who can be asked now,
+    /// and what there is to say about it.
+    @MainActor
+    private func arrange(_ errand: EditJudge.Errand) async throws -> (minds: [EditJudge.Mind], remark: String?) {
+        let (minds, remark) = try await saying({ _ in errand.said(.claude) }) { () -> ([EditJudge.Mind], String?) in
+            var remark: String?
+            if errand == .add { remark = try await EditJudge.add() } else if errand == .leave { await EditJudge.leave(EditJudge.account) }
+            // The other computer has all the time it needs when it is the one that is waited for.
+            return (await EditJudge.ready(within: errand == .look ? 15 : 6, isWanted: errand == .look), remark)
+        }
+        try Task.checkCancellation()
+        guard errand == .look, let computer = EditJudge.computer else { return (minds, remark) }
+        let there = EditJudge.logins.filter { $0.account.computer != nil && $0.standing.trouble == nil }
+        guard let first = there.first else { return (minds, (EditJudge.away ?? .init(mind: .claude, kind: .away, computer: computer)).localizedDescription) }
+        if EditJudge.account.computer != nil { return (minds, nil) }
+        // Whose plan it is, the editor says. Only where there is no Claude Code on this Mac nothing else can have been meant.
+        guard EditJudge.toolHere(.claude) == nil else { return (minds, "\(EditJudge.short(computer)) has \(MixReport.count(there.count, "Claude account")). Choose one under “Claude account”.") }
+        EditJudge.account = first.account
+        return (await EditJudge.ready(), nil)
     }
 
     /// What is known of the clips at hand before anybody is asked.
@@ -963,7 +986,15 @@ struct AIEdit {
                     why = error
                 }
             }
-            throw CaptionError("\(Self.brief(why.localizedDescription)) What was heard is kept: choose \(EditStyle.command) again to ask once more.")
+            throw CaptionError("\(Self.brief(why.localizedDescription)) What was heard is kept: choose \(EditStyle.command) again \(Self.way(after: why, agent)).")
+        }
+    }
+
+    /// What there is to do about it. Another account of Claude's helps where the plan of this one is used up, and only the editor takes it.
+    static func way(after error: Error, _ agent: EditJudge.Agent, hasOthers: Bool = EditJudge.hasOthers) -> String {
+        switch (error as? EditJudge.Trouble)?.kind {
+        case .plan, .limit, .credit: return agent.mind == .claude && hasOthers ? "with another account" : "to ask once more"
+        default: return "to ask once more"
         }
     }
 

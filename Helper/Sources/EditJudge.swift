@@ -145,6 +145,9 @@ enum EditJudge {
         enum Kind: Equatable {
             /// Not there, does not start, older than the options it is called with.
             case gone, start, update
+            /// The computer it is on (`EditAccounts`): it does not answer, does not let this Mac in, or is not the one it was the last time. Or it
+            /// is a Mac, which keeps its Keychain closed to SSH, and the sign-ins are in there.
+            case away, shut, strange, closed
             /// Not signed in. `app` is the application the tool came with, if it did.
             case sign(app: String?)
             /// The plan is used up, with the time it is back when the tool says it.
@@ -156,12 +159,19 @@ enum EditJudge {
         }
         var mind: Mind
         var kind: Kind
+        /// The computer whose Claude Code it was, when that is not this Mac.
+        var computer: String?
 
         var errorDescription: String? {
-            let program = mind.program, service = mind.service
+            let there = computer.map(EditJudge.short), program = mind.program + (there.map { " on \($0)" } ?? ""), service = mind.service
             switch kind {
-            case .gone: return "\(program) is not on this Mac any more."
-            case .start: return "\(program) could not be started. Install it again."
+            case .away: return "\(there ?? "The other computer") could not be reached. Is it on, and Tailscale too, if you use it?"
+            case .shut: return "\(there ?? "The other computer") does not let this Mac in without a password. It needs an SSH key for that."
+            case .strange: return "\(there ?? "The other computer") has another SSH key than the last time, so nothing was sent there."
+            case .closed: return "\(there ?? "The other computer") keeps Claude’s sign-in closed to SSH, as Macs do. Sign in there once through SSH."
+            case .gone: return there.map { "There is no Claude Code on \($0)." } ?? "\(program) is not on this Mac any more."
+            case .start: return "\(program) could not be started.\(there == nil ? " Install it again." : "")"
+            case .sign where there != nil: return "\(program) is not signed in to that account. Sign in there."
             // What helps here is a button in the window (`Errand`), and the message about an edit that has ended says to choose it again.
             case .update: return "\(program) is too old for this.\(mind == .claude ? "" : " Install the newest one.")"
             case .sign(let app): return "\(program) is not signed in.\(app.map { " Open the \($0) app and sign in there." } ?? "")"
@@ -182,7 +192,7 @@ enum EditJudge {
         /// Whether it would be the same again a few seconds later.
         var isLasting: Bool {
             switch kind {
-            case .busy, .offline, .late, .unread, .other: return false
+            case .busy, .offline, .away, .late, .unread, .other: return false
             default: return true
             }
         }
@@ -275,14 +285,19 @@ enum EditJudge {
         return places.filter(isTool).map { URL(fileURLWithPath: $0) }
     }
 
-    /// The one to ask: the one `ready` has settled on, or the first there is.
-    static func tool(_ mind: Mind) -> URL? {
-        let places = tools(mind)
-        return standings[mind].flatMap { places.contains($0.tool) ? $0.tool : nil } ?? places.first
+    /// What to start for a question: the tool here, or ssh when the account that is asked is on another computer.
+    static func tool(_ mind: Mind) -> URL? { mind == .claude && account.computer != nil ? ssh : toolHere(mind) }
+
+    /// The one on this Mac: the one `ready` has settled on, or the first there is.
+    static func toolHere(_ mind: Mind) -> URL? {
+        let places = tools(mind), settled = known.withLock { mind == .claude ? $0.here.first?.standing.tool : $0.codex?.tool }
+        return settled.flatMap { places.contains($0) ? $0 : nil } ?? places.first
     }
 
     /// For `--check`: which tools are on this Mac. Whether they are signed in is asked when an edit starts.
     static var state: String {
+        // This is read out to others when somebody asks for help, so the computer keeps its name to itself.
+        if account.computer != nil { return "For edits, Claude Code is asked on another computer\(toolHere(.codex) == nil ? "" : ", and Codex is on this Mac")." }
         let found = [Mind.claude, .codex].filter { tool($0) != nil }.map(\.program)
         return found.isEmpty ? "For edits, neither Claude Code nor Codex was found: a tech video is cut by rules on this Mac, and a vlog needs one of them." : "For edits, \(found.joined(separator: " and ")) \(found.count == 1 ? "is" : "are") on this Mac."
     }
@@ -292,13 +307,31 @@ enum EditJudge {
     /// What a tool can do about its trouble by itself. The window has a button for it, because not everybody has ever seen a Terminal.
     enum Errand: String, Codable {
         case signIn, update
+        /// What there is to do about the Claude accounts (`EditAccounts`): sign in to one more, sign one out that was added, and look for the
+        /// ones on the other computer.
+        case add, leave, look
+
+        var isOfAccounts: Bool { self == .add || self == .leave || self == .look }
 
         /// As the window offers it.
-        func title(_ mind: Mind) -> String { self == .signIn ? "Sign in to \(mind.service)…" : "Update \(mind.program)…" }
+        func title(_ mind: Mind) -> String {
+            switch self {
+            case .signIn: return "Sign in to \(mind.service)…"
+            case .update: return "Update \(mind.program)…"
+            case .add: return "Add Another Account…"
+            case .leave: return "Sign Out of This Account…"
+            case .look: return "Try \(computer.map(EditJudge.short) ?? "the Other Computer") Again…"
+            }
+        }
         /// What is said meanwhile. On a slow line an update takes longer than anybody would think.
         func said(_ mind: Mind, isLong: Bool = false) -> String {
-            guard self == .update else { return "approve the sign-in to \(mind.service) in your browser. The window comes back by itself…" }
-            return isLong ? "still updating \(mind.program). The window comes by itself when that is done, and after ten minutes in any case…" : "updating \(mind.program). This takes a minute or two, and then the window comes by itself…"
+            switch self {
+            case .signIn: return "approve the sign-in to \(mind.service) in your browser. The window comes back by itself…"
+            case .update: return isLong ? "still updating \(mind.program). The window comes by itself when that is done, and after ten minutes in any case…" : "updating \(mind.program). This takes a minute or two, and then the window comes by itself…"
+            case .add: return "switch to the other account in your browser and approve it there. The window comes back by itself…"
+            case .leave: return "signing that account out. The window comes back by itself…"
+            case .look: return "looking for Claude accounts on \(computer.map(EditJudge.short) ?? "the other computer"). The window comes back by itself…"
+            }
         }
         /// And when it was no use.
         func failed(_ agent: Agent) -> String { self == .signIn ? "\(agent.mind.program) is still not signed in." : "\(agent.mind.program) is still too old\(agent.model == nil ? "" : " for \(agent.title)")." }
@@ -310,11 +343,15 @@ enum EditJudge {
     static func errand(for agent: Agent, _ standings: [Mind: Standing]) -> Errand? {
         // One that does not even start has another trouble than being too old for a model.
         if let trouble = standings[agent.mind]?.trouble { return errand(for: trouble) }
+        // Nobody can bring another computer up to date from here.
+        guard standings[agent.mind]?.computer == nil else { return nil }
         return agent.mind == .claude && agent.model.map { !has($0, .claude, standings) } == true ? .update : nil
     }
 
     private static func errand(for trouble: Trouble) -> Errand? {
-        trouble.kind == .sign(app: nil) ? .signIn : trouble.kind == .update && trouble.mind == .claude ? .update : nil
+        // Whatever it is, it is put right over there, and looked at once more from here.
+        if trouble.computer != nil { return .look }
+        return trouble.kind == .sign(app: nil) ? .signIn : trouble.kind == .update && trouble.mind == .claude ? .update : nil
     }
 
     /// The checks have less time than an editor: everything that is waited for here is as much shorter as this says.
@@ -331,7 +368,7 @@ enum EditJudge {
     /// away before the new one is in its place.
     static func run(_ errand: Errand, _ mind: Mind, within limit: Double? = nil) async throws -> String {
         let seconds = limit ?? 600 * pace
-        guard errand == .update else { return try await carryOut(errand, mind, within: seconds) }
+        guard errand == .update else { return try await carryOut(errand, mind, as: mind == .claude ? account : .own, within: seconds) }
         let update = updates.withLock { running in
             if let one = running[mind] { return one }
             let one = Task.detached {
@@ -351,16 +388,16 @@ enum EditJudge {
         return await update.value
     }
 
-    private static func carryOut(_ errand: Errand, _ mind: Mind, within seconds: Double) async throws -> String {
-        guard let tool = tool(mind) else { return "" }
+    static func carryOut(_ errand: Errand, _ mind: Mind, as account: Account = .own, within seconds: Double) async throws -> String {
+        guard let tool = toolHere(mind) else { return "" }
         return try await withFolder { room in
             let output = room.appendingPathComponent("out.txt"), errors = room.appendingPathComponent("errors.txt"), status: Int32
-            do { status = try await launch(tool, errand == .update ? ["update"] : mind == .claude ? ["auth", "login"] : ["login"], in: room, input: nil, output: output, errors: errors, within: seconds) }
+            do { status = try await launch(tool, errand == .update ? ["update"] : mind == .claude ? ["auth", "login"] : ["login"], as: account, in: room, input: nil, output: output, errors: errors, within: seconds) }
             catch is CancellationError { throw CancellationError() }
             // Nobody has approved it, and what it said last was how to do it in a terminal.
             catch { return "" }
             // A sign-in that did not come about leaves everything as it was. An update shows in the version.
-            if status == 0, errand == .signIn { setLack(nil, mind) }
+            if status == 0, errand == .signIn { setLack(nil, mind, as: account) }
             return explanation(in: text(of: output) + "\n" + text(of: errors))
         }
     }
@@ -388,14 +425,19 @@ enum EditJudge {
     }
 
     /// What a question found missing of a tool that seemed fine. It is kept for the next window, and often enough that one belongs to another
-    /// run of the helper: it quits a while after an edit. An update is not missing any more once the tool has another version.
-    private static func lack(_ mind: Mind, _ version: String?) -> Errand? {
-        guard let kept = UserDefaults.standard.string(forKey: "edit.lack.\(mind.rawValue)")?.split(separator: " ", maxSplits: 1).map(String.init), let errand = kept.first.flatMap(Errand.init) else { return nil }
+    /// run of the helper: it quits a while after an edit. An update is not missing any more once the tool has another version. Each account has
+    /// its own: that one has to sign in again says nothing about the next.
+    private static func lack(_ mind: Mind, _ version: String?, as account: Account) -> Errand? {
+        guard let kept = UserDefaults.standard.string(forKey: lacks(mind, account))?.split(separator: " ", maxSplits: 1).map(String.init), let errand = kept.first.flatMap(Errand.init) else { return nil }
         return errand == .update && kept.dropFirst().first != version ? nil : errand
     }
 
-    private static func setLack(_ errand: Errand?, _ mind: Mind, _ version: String? = nil) {
-        UserDefaults.standard.set(errand.map { [$0.rawValue, version].compactMap { $0 }.joined(separator: " ") }, forKey: "edit.lack.\(mind.rawValue)")
+    private static func setLack(_ errand: Errand?, _ mind: Mind, _ version: String? = nil, as account: Account) {
+        UserDefaults.standard.set(errand.map { [$0.rawValue, version].compactMap { $0 }.joined(separator: " ") }, forKey: lacks(mind, account))
+    }
+
+    private static func lacks(_ mind: Mind, _ account: Account) -> String {
+        "edit.lack.\(mind.rawValue)" + (account == .own ? "" : ".\(account.computer ?? ""):\(account.folder ?? "")")
     }
 
     // MARK: Who can be asked
@@ -411,11 +453,44 @@ enum EditJudge {
         /// Nothing seems to be wrong with it, and the last question came back all the same: its sign-in has run out, or it does not know
         /// what it was asked with.
         var lacked: Errand?
+        /// The computer it is on, when that is not this Mac.
+        var computer: String?
     }
 
-    private static let known = OSAllocatedUnfairLock(initialState: [Mind: Standing]())
-    /// As the last call of `ready` found them.
-    static var standings: [Mind: Standing] { known.withLock { $0 } }
+    /// What was found out about everybody.
+    private struct Findings {
+        /// Those that have a tool on this Mac, or are asked on another computer.
+        var present = [Mind](), codex: Standing?
+        /// The Claude accounts on this Mac and on the other computer, and why there are none on that one.
+        var here = [Login](), there = [Login](), away: Trouble?
+
+        func standing(of account: Account) -> Standing? {
+            if let login = (here + there).first(where: { $0.account == account }) { return login.standing }
+            // It was signed out there, or its folder is gone.
+            let isOut = Trouble(mind: .claude, kind: .sign(app: nil), computer: account.computer)
+            if let computer = account.computer { return Standing(tool: ssh, trouble: away ?? isOut, computer: computer) }
+            return account.folder == nil ? nil : here.first.map { Standing(tool: $0.standing.tool, version: $0.standing.version, trouble: $0.standing.trouble ?? isOut) }
+        }
+    }
+    private static let known = OSAllocatedUnfairLock(initialState: Findings())
+    /// As the last call of `ready` found them. Claude is the account that is asked.
+    static var standings: [Mind: Standing] {
+        let found = known.withLock { $0 }
+        return [.claude: found.standing(of: account), .codex: found.codex].compactMapValues { $0 }
+    }
+    /// The Claude accounts there are, those on this Mac first.
+    static var logins: [Login] { known.withLock { $0.here + $0.there } }
+    /// Whether somebody whose plan is used up has another one to turn to. Nobody does that for them.
+    static var hasOthers: Bool { logins.contains { $0.account != account && $0.standing.trouble == nil } }
+    /// Why there are none on the other computer.
+    static var away: Trouble? { known.withLock { $0.away } }
+    /// It is another one now, or none.
+    static func forgetThere() { known.withLock { ($0.there, $0.away) = ([], nil) } }
+    /// Who can be asked, the best first.
+    static var minds: [Mind] {
+        let found = standings
+        return known.withLock { $0.present }.filter { found[$0]?.trouble == nil } + [.own]
+    }
 
     /// The oldest versions that are asked. Claude Code before this one deleted conversations older than a month when it was
     /// called as it is here, whatever its owner had set, and the ones long before it do not know the options or go round in
@@ -423,7 +498,7 @@ enum EditJudge {
     /// the whole call.
     static let oldest: [Mind: String] = [.claude: "2.1.101", .codex: "0.145.0"]
     /// One that does not say its version gets the benefit of the doubt.
-    private static func isOld(_ mind: Mind, _ version: String?) -> Bool { version.map { Updater.isNewer(oldest[mind] ?? $0, than: $0) } ?? false }
+    static func isOld(_ mind: Mind, _ version: String?) -> Bool { version.map { Updater.isNewer(oldest[mind] ?? $0, than: $0) } ?? false }
 
     /// The version in what a tool says of itself: "2.1.357 (Claude Code)", "codex-cli 0.169.0".
     static func version(in said: String) -> String? {
@@ -432,24 +507,47 @@ enum EditJudge {
 
     /// The ones that are here and signed in, the best first. The window waits for it, so it takes a few seconds at most: both
     /// tools say so at once and for free. One that cannot say it, or not in time, is taken to be ready.
-    static func ready(within seconds: Double = 6) async -> [Mind] {
-        let begun = updating, here = [Mind.claude, .codex].map { ($0, tools($0)) }.filter { !$0.1.isEmpty }
-        let (answers, said) = AsyncStream.makeStream(of: (Mind, Standing).self)
+    ///
+    /// Another computer has that time only when its account is the one that is asked. For its place in a menu nobody waits longer than a moment,
+    /// unless it `isWanted`: the editor has just asked for it.
+    static func ready(within seconds: Double = 6, isWanted: Bool = false) async -> [Mind] {
+        enum Answer { case here([Login]), codex(Standing), there([Login], Trouble?), enough }
+        let begun = updating, claude = tools(.claude), codex = tools(.codex), other = computer, isAsked = account.computer != nil
+        let (answers, said) = AsyncStream.makeStream(of: Answer.self)
+        var found = Findings(), open = Set<String>()
+        if !claude.isEmpty || isAsked { found.present.append(.claude) }
         // On their own, and not stopped when the time is up: one that is just renewing its sign-in could lose it.
-        for (mind, tools) in here { Task { said.yield((mind, await look(at: mind, tools))) } }
+        if !claude.isEmpty { open.insert("here"); Task { said.yield(.here(await lookHere(claude))) } }
+        if !codex.isEmpty { found.present.append(.codex); open.insert("codex"); Task { said.yield(.codex(await look(at: .codex, codex).standing)) } }
+        if let other {
+            found.away = Trouble(mind: .claude, kind: .away, computer: other)
+            open.insert("there")
+            Task { let (logins, trouble) = await lookThere(other); said.yield(.there(logins, trouble)) }
+        }
         let limit = Task { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); said.finish() }
-        var found = [Mind: Standing]()
-        if !here.isEmpty { for await (mind, standing) in answers { found[mind] = standing; if found.count == here.count { break } } }
+        let moment = Task { if !isAsked, !isWanted { try await Task.sleep(nanoseconds: 1_500_000_000); said.yield(.enough) } }
+        if !open.isEmpty {
+            for await answer in answers {
+                switch answer {
+                case .here(let logins): found.here = logins; open.remove("here")
+                case .codex(let standing): found.codex = standing; open.remove("codex")
+                case .there(let logins, let trouble): (found.there, found.away) = (logins, trouble); open.remove("there")
+                case .enough: open.remove("there")
+                }
+                if open.isEmpty { break }
+            }
+        }
         limit.cancel()
+        moment.cancel()
         known.withLock { [found] in $0 = found }
         // An update that has ended meanwhile has put another tool in the place of the one that was looked at.
-        if begun != nil, updating == nil { return await ready(within: seconds) }
-        return here.map(\.0).filter { found[$0]?.trouble == nil } + [.own]
+        if begun != nil, updating == nil { return await ready(within: seconds, isWanted: isWanted) }
+        return minds
     }
 
-    /// Asks a tool about itself. Of several the first counts that is new enough: whoever goes from one way of installing to
-    /// another leaves the old copy behind, and that is found first as often as not.
-    private static func look(at mind: Mind, _ tools: [URL]) async -> Standing {
+    /// Asks a tool about itself, and gives what it told of its sign-in too. Of several the first counts that is new enough: whoever goes from
+    /// one way of installing to another leaves the old copy behind, and that is found first as often as not.
+    static func look(at mind: Mind, _ tools: [URL]) async -> (standing: Standing, told: String) {
         var lacking: Standing?
         for tool in tools {
             guard let said = await words(tool, ["--version"]) else {
@@ -461,14 +559,20 @@ enum EditJudge {
                 lacking = Standing(tool: tool, version: version, trouble: Trouble(mind: mind, kind: .update))
                 continue
             }
-            let told = await words(tool, mind == .claude ? ["auth", "status"] : ["login", "status"]) ?? "", state = told.lowercased().filter { !$0.isWhitespace }
-            let isOut = state.contains("\"loggedin\":false") || state.contains("notloggedin") || (state.contains("\"authmethod\":\"claude.ai\"") && isOver(told))
-            // Codex used to say "Logged in using an API key", and now says "API key configured".
-            return Standing(tool: tool, version: version, trouble: isOut ? Trouble(mind: mind, kind: .sign(app: app(of: tool))) : nil,
-                            isMetered: ["\"authmethod\":\"api", "\"authmethod\":\"third", "usinganapikey", "apikeyconfigured"].contains { state.contains($0) },
-                            lacked: isOut ? nil : lack(mind, version))
+            let told = await words(tool, mind == .claude ? ["auth", "status"] : ["login", "status"]) ?? ""
+            return (standing(mind, told, tool: tool, version: version), told)
         }
-        return lacking ?? Standing(tool: tools[0])
+        return (lacking ?? Standing(tool: tools[0]), "")
+    }
+
+    /// What comes of the words of a tool about its sign-in.
+    static func standing(_ mind: Mind, _ told: String, tool: URL, version: String?, as account: Account = .own) -> Standing {
+        let state = told.lowercased().filter { !$0.isWhitespace }
+        let isOut = state.contains("\"loggedin\":false") || state.contains("notloggedin") || (state.contains("\"authmethod\":\"claude.ai\"") && isOver(told))
+        // Codex used to say "Logged in using an API key", and now says "API key configured".
+        return Standing(tool: tool, version: version, trouble: isOut ? Trouble(mind: mind, kind: .sign(app: app(of: tool)), computer: account.computer) : nil,
+                        isMetered: ["\"authmethod\":\"api", "\"authmethod\":\"third", "usinganapikey", "apikeyconfigured"].contains { state.contains($0) },
+                        lacked: isOut ? nil : lack(mind, version, as: account), computer: account.computer)
     }
 
     /// Whether a sign-in of Claude Code has come to its end. After that the tool still says that it is signed in, with the moment it ended
@@ -484,10 +588,10 @@ enum EditJudge {
 
     /// What a tool answers to a short question about itself. Nil when it does not run at all, or never comes to an answer. One
     /// whose file is damaged, or whose maker's signature is not valid any more, macOS ends or holds before its first step.
-    private static func words(_ tool: URL, _ arguments: [String]) async -> String? {
+    static func words(_ tool: URL, _ arguments: [String], as account: Account = .own) async -> String? {
         await withFolder { room in
             let output = room.appendingPathComponent("out.txt"), errors = room.appendingPathComponent("errors.txt")
-            guard let status = try? await launch(tool, arguments, in: room, input: nil, output: output, errors: errors, within: 60), ![126, 127, SIGKILL].contains(status) else { return nil }
+            guard let status = try? await launch(tool, arguments, as: account, in: room, input: nil, output: output, errors: errors, within: 60), ![126, 127, SIGKILL].contains(status) else { return nil }
             return text(of: output) + "\n" + text(of: errors)
         }
     }
@@ -742,29 +846,36 @@ enum EditJudge {
     /// An answer that is there in full and in the form asked for counts also when the tool fell over on its way out: for a cut it has thought
     /// up to an hour, and there is nothing to put in its place. With `mustEndWell` it does not. Captions have the words that were heard.
     private static func answer(_ agent: Agent, instructions: String, text: String, form: String, within seconds: Double, mustEndWell: Bool = false) async throws -> Answer {
+        // The same one from the beginning to the end, whatever is chosen meanwhile.
+        let account = agent.mind == .claude ? account : .own
         do {
-            let answer = try await put(agent, instructions: instructions, text: text, form: form, within: seconds, mustEndWell: mustEndWell)
-            setLack(nil, agent.mind)
+            let answer = try await put(agent, as: account, instructions: instructions, text: text, form: form, within: seconds, mustEndWell: mustEndWell)
+            setLack(nil, agent.mind, as: account)
             return answer
         } catch let trouble as Trouble {
-            if let errand = errand(for: trouble) { setLack(errand, agent.mind, standings[agent.mind]?.version) }
+            if let errand = errand(for: trouble), !errand.isOfAccounts { setLack(errand, agent.mind, standings[agent.mind]?.version, as: account) }
             throw trouble
         }
     }
 
-    private static func put(_ agent: Agent, instructions: String, text: String, form: String, within seconds: Double, mustEndWell: Bool) async throws -> Answer {
-        let mind = agent.mind
-        func trouble(_ kind: Trouble.Kind) -> Trouble { Trouble(mind: mind, kind: kind) }
+    private static func put(_ agent: Agent, as account: Account, instructions: String, text: String, form: String, within seconds: Double, mustEndWell: Bool) async throws -> Answer {
+        let mind = agent.mind, computer = account.computer
+        func trouble(_ kind: Trouble.Kind) -> Trouble { Trouble(mind: mind, kind: kind, computer: computer) }
         let model = agent.model.flatMap { reported($0, mind) }
         if agent.effort == .ultra && (mind != .codex || model?.efforts.contains(.ultra) != true) {
             throw trouble(.other("Ultra effort requires a Codex model that lists it."))
         }
-        guard let tool = tool(mind) else { throw trouble(.gone) }
+        guard let tool = computer == nil ? toolHere(mind) : ssh else { throw trouble(.gone) }
         // A review can run long after `ready`. If the selected executable disappeared, the fallback
         // must pass its own version check before it receives the transcript.
         let previous = standings[mind]
-        var version = previous?.tool == tool ? previous?.version : nil
-        if version == nil {
+        var version = previous?.tool == tool && previous?.computer == computer ? previous?.version : nil
+        if version == nil, let computer {
+            let (logins, away) = await lookThere(computer)
+            try Task.checkCancellation()
+            guard let login = logins.first(where: { $0.account == account }) else { throw away ?? trouble(.sign(app: nil)) }
+            version = login.standing.version
+        } else if version == nil {
             let said = await words(tool, ["--version"])
             try Task.checkCancellation()
             guard let said else { throw trouble(.start) }
@@ -777,7 +888,7 @@ enum EditJudge {
             /// Asks once, and gives how that ended and what the tool complained of.
             func run(_ arguments: [String], more: [String: String] = [:]) async throws -> (status: Int32, errors: String) {
                 do {
-                    let status = try await launch(tool, arguments, more: more, in: papers.room, input: papers.question, output: papers.output, errors: papers.errors, within: seconds)
+                    let status = try await launch(tool, arguments, as: account, more: more, in: papers.room, input: papers.question, output: papers.output, errors: papers.errors, within: seconds)
                     return (status, complaint(Self.text(of: papers.errors)))
                 } catch is Late { throw trouble(.late) } catch is CancellationError { throw CancellationError() } catch { throw trouble(.start) }
             }
@@ -800,12 +911,17 @@ enum EditJudge {
             try text.write(to: papers.question, atomically: true, encoding: .utf8)
             // In a file and not on the command line, which everybody who uses this Mac can read.
             try instructions.write(to: papers.rules, atomically: true, encoding: .utf8)
-            /// `settings` says which of its owner's settings the tool goes by.
+            /// `settings` says which of its owner's settings the tool goes by. On another computer it is called in the same way (`there`).
             func asked(settings: String, more: [String: String] = [:]) async throws -> Answer {
+                if computer != nil {
+                    let wanted = ["ask", account.folder ?? "", agent.model ?? "", agent.effort.rawValue, settings] + [form, instructions].map { Data($0.utf8).base64EncodedString() }
+                    try request(wanted, text).write(to: papers.question)
+                }
                 var arguments = ["-p", "--output-format", "json", "--json-schema", form, "--system-prompt-file", papers.rules.path, "--tools", "", "--no-session-persistence",
                                  "--setting-sources", settings, "--disable-slash-commands", "--strict-mcp-config", "--effort", agent.effort.rawValue]
                 if let model = agent.model { arguments += ["--model", model] }
-                let (status, errors) = try await run(arguments, more: more)
+                let (status, errors) = try await run(computer.map(Self.arguments) ?? arguments, more: more)
+                if let computer, let trouble = Self.trouble(on: computer, status, Self.text(of: papers.errors)) { throw trouble }
                 guard let object = object(in: papers.output) else { throw failure(status, errors) }
                 if status == 0 || !mustEndWell, object["is_error"] as? Bool != true, let answer = object["structured_output"] as? [String: Any] { return (answer, answered(agent.model, object["modelUsage"])) }
                 // Its troubles come as an answer in words. Without one, what it wrote is an answer in the wrong form.
@@ -815,7 +931,8 @@ enum EditJudge {
             do { return try await asked(settings: "") } catch let first as Trouble {
                 // A key or a company's gateway can be a part of the owner's settings, and is not seen without them. They come with
                 // everything else that is set there, except in the mode for finding faults, which newer versions have.
-                guard case .sign = first.kind, let version, !Updater.isNewer("2.1.169", than: version) else { throw first }
+                // An account with a folder of its own has no such settings.
+                guard case .sign = first.kind, account.folder == nil, let version, !Updater.isNewer("2.1.169", than: version) else { throw first }
                 return try await asked(settings: "user", more: ["CLAUDE_CODE_SAFE_MODE": "1"])
             }
         }
@@ -824,18 +941,21 @@ enum EditJudge {
     /// An answer in a file. With "verbose output" switched on in its settings Claude Code gives a list of everything that
     /// happened, and the answer is the last of it.
     private static func object(in file: URL) -> [String: Any]? {
-        guard let data = try? Data(contentsOf: file), let whole = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        guard var data = try? Data(contentsOf: file) else { return nil }
+        // From another computer it comes after this line, and what stands before it is that one's greeting.
+        if let line = data.range(of: Data((begins + "\n").utf8)) { data = data[line.upperBound...] }
+        guard let whole = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return whole as? [String: Any] ?? (whole as? [[String: Any]])?.last { $0["type"] as? String == "result" }
     }
 
     /// The end of a file as text, or its beginning, whatever is in it.
-    private static func text(of file: URL, isStart: Bool = false) -> String {
+    static func text(of file: URL, isStart: Bool = false) -> String {
         let whole = (try? Data(contentsOf: file, options: .mappedIfSafe)) ?? Data()
         return String(decoding: isStart ? whole.prefix(1 << 11) : whole.suffix(1 << 16), as: UTF8.self)
     }
 
     /// Gives a new folder to work in, and takes it away again.
-    private static func withFolder<Value>(_ work: (URL) async throws -> Value) async rethrows -> Value {
+    static func withFolder<Value>(_ work: (URL) async throws -> Value) async rethrows -> Value {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fcp-toolkit-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -846,11 +966,15 @@ enum EditJudge {
 
     /// What a tool learns of the helper's own surroundings. The folders, because many tools are scripts that need to find what
     /// they run on. Not the marks of a session of Claude Code, in case the helper was started out of one: the tool would take
-    /// itself for a part of it.
-    static func environment(for tool: URL, from own: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    /// itself for a part of it. And for an account with a folder of its own nothing of what signs in to another one.
+    static func environment(for tool: URL, as account: Account = .own, from own: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let signIn = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
                       "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_VERTEX_AUTH", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH"]
         var environment = own.filter { !$0.key.hasPrefix("CLAUDE") || signIn.contains($0.key) }
+        if account.computer == nil, let folder = account.folder {
+            environment = environment.filter { !$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC") }
+            environment["CLAUDE_CONFIG_DIR"] = folder
+        }
         environment["PATH"] = ([tool.deletingLastPathComponent().path] + folders() + [own["PATH"] ?? ""]).filter { !$0.isEmpty }.joined(separator: ":")
         return environment
     }
@@ -859,7 +983,7 @@ enum EditJudge {
     private struct Late: Error {}
 
     /// Starts a tool and waits for it to end. Gives its exit status. It is stopped when the time is up, or with the task.
-    private static func launch(_ tool: URL, _ arguments: [String], more: [String: String] = [:], in room: URL, input: URL?, output: URL, errors: URL, within seconds: Double) async throws -> Int32 {
+    static func launch(_ tool: URL, _ arguments: [String], as account: Account = .own, more: [String: String] = [:], in room: URL, input: URL?, output: URL, errors: URL, within seconds: Double) async throws -> Int32 {
         try Task.checkCancellation()
         for file in [output, errors] { FileManager.default.createFile(atPath: file.path, contents: nil) }
         let files = try input.map { [try FileHandle(forReadingFrom: $0)] } ?? [], outputs = try [output, errors].map { try FileHandle(forWritingTo: $0) }
@@ -867,7 +991,7 @@ enum EditJudge {
         process.executableURL = tool
         process.arguments = arguments
         process.currentDirectoryURL = room
-        process.environment = environment(for: tool).merging(more) { $1 }
+        process.environment = environment(for: tool, as: account).merging(more) { $1 }
         process.standardInput = files.first ?? FileHandle.nullDevice
         (process.standardOutput, process.standardError) = (outputs[0], outputs[1])
         let isLate = OSAllocatedUnfairLock(initialState: false)

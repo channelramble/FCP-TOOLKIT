@@ -131,15 +131,15 @@ enum EditDialog {
     }
 
     /// Asks. Nil when the editor cancels.
-    static func ask(_ style: EditStyle, _ subject: Subject, minds: [EditJudge.Mind]) -> EditOptions? {
+    static func ask(_ style: EditStyle, _ subject: Subject, minds first: [EditJudge.Mind]) -> EditOptions? {
         let previous = subject.before == nil ? NSWorkspace.shared.frontmostApplication : subject.editor.flatMap(NSRunningApplication.init)
         NSApp.setActivationPolicy(.accessory)
         defer {
             NSApp.setActivationPolicy(.prohibited)
             _ = previous?.activate(options: [])
         }
-        var options = EditOptions.remembered(style, minds: minds, picks: subject.picks.first), message: String?
-        let offered = options.agent
+        var minds = first, options = EditOptions.remembered(style, minds: minds, picks: subject.picks.first), message: String?
+        var offered = options.agent
         if let before = subject.before { options = before.back(offered, minds: minds) }
         while true {
             let screen = Screen(style, subject, options, minds: minds, offered: offered, message: message)
@@ -148,6 +148,24 @@ enum EditDialog {
             if subject.before != nil || subject.remark != nil { AIEdit.later { screen.alert.window.orderFrontRegardless() } }
             let answer = screen.alert.answer(), isAgain = answer == screen.again
             guard answer != Screen.leaves else { return screen.read(options).0 }
+            if answer == Screen.turns, let turn = screen.turn {
+                options = screen.read(options).0
+                message = nil
+                guard case .account(let account) = turn else {
+                    // Another computer: the window goes away while it is asked, and comes back with its accounts.
+                    guard let name = askComputer() else { continue }
+                    EditJudge.computer = name.isEmpty ? nil : name
+                    if !name.isEmpty { (options.errand, options.former, options.agent) = (.look, options.agent, screen.claude); return options }
+                    (minds, offered) = settle(style, subject, minds, over: offered, &options)
+                    continue
+                }
+                // It counts from now on, for the captions too, and also when the window is closed without an edit.
+                EditJudge.account = account
+                (minds, offered) = settle(style, subject, minds, over: offered, &options)
+                // Whoever chooses an account of Claude's wants Claude.
+                if options.mind != .claude, minds.contains(.claude) { options.agent = offered.mind == .claude ? offered : .init(mind: .claude) }
+                continue
+            }
             guard isAgain || answer == screen.edit else { return nil }
             (options, message) = screen.read(options, opens: isAgain)
             guard message == nil else { continue }
@@ -156,13 +174,65 @@ enum EditDialog {
         }
     }
 
+    /// Another account can be one that has to sign in first, or its computer can have an older Claude Code. Gives who can be asked now, and who
+    /// would be if nobody chose. What was set in the window stays as far as it goes, and whoever only stood in, or a tool's own model that did,
+    /// makes room again. `former` is who was offered until now.
+    private static func settle(_ style: EditStyle, _ subject: Subject, _ minds: [EditJudge.Mind], over former: EditJudge.Agent, _ options: inout EditOptions) -> (minds: [EditJudge.Mind], offered: EditJudge.Agent) {
+        let now = [EditJudge.Mind.claude, .codex].filter { $0 == .claude ? EditJudge.minds.contains(.claude) : minds.contains($0) } + minds.filter { $0 == .own }
+        let offered = EditOptions.remembered(style, minds: now, picks: subject.picks.first).agent
+        if !now.contains(options.mind) || options.agent.isSame(as: former) {
+            let effort = options.agent.effort
+            options.agent = offered
+            // One that was set by hand counts for more.
+            if effort != former.effort { options.agent.effort = effort }
+        }
+        if let model = options.model, !EditJudge.has(model, options.mind, EditJudge.standings) { options.model = nil }
+        return (now, offered)
+    }
+
+    // MARK: Another computer
+
+    /// Asks for the computer whose accounts are to be in the menu. Empty when there is to be none any more, and nil when nothing changes.
+    static func askComputer() -> String? {
+        var name = EditJudge.computer ?? "", isWrong = false
+        while true {
+            let (alert, field) = computerAlert(name, isWrong: isWrong)
+            NSApp.activate(ignoringOtherApps: true)
+            let answer = alert.answer()
+            name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch answer {
+            case .alertFirstButtonReturn:
+                if EditJudge.isComputer(name) { return name }
+                isWrong = true
+            case .alertThirdButtonReturn: return ""
+            default: return nil
+            }
+        }
+    }
+
+    static func computerAlert(_ name: String, isWrong: Bool = false) -> (alert: NSAlert, field: NSTextField) {
+        let alert = NSAlert(), field = NSTextField(string: name)
+        alert.messageText = "Claude on Another Computer"
+        alert.informativeText = (isWrong ? "Type the name without spaces, such as studio or me@studio.local.\n\n" : "")
+            + "If Claude Code is signed in on another Mac or a Linux computer, its accounts can be used from here. They are asked through SSH, over your own network or Tailscale, and the sign-ins stay there.\n\nThat computer has to let this Mac in without a password."
+        alert.addButton(withTitle: "Connect")
+        alert.addButton(withTitle: "Cancel")
+        if !name.isEmpty, EditJudge.computer != nil { alert.addButton(withTitle: "Stop Using It") }
+        field.placeholderString = "Its name or address, for example me@studio"
+        field.setAccessibilityLabel("Name or address of the computer")
+        field.setFrameSize(NSSize(width: 300, height: 24))
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        return (alert, field)
+    }
+
     // MARK: Words
 
     /// Who gets to see what. `isMetered` when an API key pays for every question: Claude's answers cost between a quarter and
     /// nine tenths of a dollar, for up to two hours of footage, and reading captions over costs as much again.
-    static func explain(_ mind: EditJudge.Mind, isMetered: Bool = false) -> String {
+    static func explain(_ mind: EditJudge.Mind, isMetered: Bool = false, computer: String? = nil) -> String {
         guard mind != .own else { return "Nothing leaves this Mac. Rules learned from finished videos choose no teaser, read no note, and leave more to fix by hand than Claude or ChatGPT." }
-        let goes = "What was said, the names of the clips and your note go to \(mind.service) as text, through \(mind.program) on this Mac. Sound and picture stay here."
+        let goes = "What was said, the names of the clips and your note go to \(mind.service) as text, through \(mind.program) on \(computer.map(EditJudge.short) ?? "this Mac"). Sound and picture stay here."
         return goes + (isMetered ? " An API key pays for it\(mind == .claude ? ", up to two dollars for a long shoot" : "")." : "")
     }
 
@@ -176,6 +246,13 @@ enum EditDialog {
     static func named(_ mind: EditJudge.Mind, _ model: EditJudge.Model?, of models: [EditJudge.Model]) -> String {
         guard let model else { return models.isEmpty ? mind.title : "\(mind.service) (default model)" }
         return mind == .claude ? "\(mind.title) \(model.name)" : model.name
+    }
+
+    /// How a Claude account is named in the menu. The computer is only worth a word where there are two.
+    static func named(_ login: EditJudge.Login, isAlone: Bool) -> String {
+        let who = login.address ?? login.account.folder.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Claude Code’s own"
+        let place = login.account.computer.map { "on \(EditJudge.short($0))" } ?? (isAlone ? nil : "on this Mac")
+        return [who, login.plan, place, login.standing.trouble.map(short)].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// A line about a tool, and the button beside it.
@@ -205,7 +282,8 @@ enum EditDialog {
                 guard its != nil || !wanted.contains(where: { $0.mind != .own && minds.contains($0.mind) }) else { continue }
                 told.append(.init(text: "\(mind.program) was \(errand == .signIn ? "not signed in" : "too old") the last time.", errand: errand, agent: agent))
             } else if let model = agent.model, !EditJudge.has(model, mind, standings) {
-                told.append(.init(text: "\(mind.program) is too old for \(agent.title).", errand: EditJudge.errand(for: agent, standings), agent: agent))
+                let there = standings[mind]?.computer.map { " on \(EditJudge.short($0))" } ?? ""
+                told.append(.init(text: "\(mind.program)\(there) is too old for \(agent.title).", errand: EditJudge.errand(for: agent, standings), agent: agent))
             }
         }
         return told.isEmpty && isAlone ? [.init(text: "To have one of them decide, install Claude Code or Codex and sign in.")] : told
@@ -216,7 +294,22 @@ enum EditDialog {
         switch trouble.kind {
         case .sign: return "not signed in"
         case .update: return "too old"
+        case .away: return "\(trouble.computer.map(EditJudge.short) ?? "the other computer") is away"
+        case .shut, .strange: return "\(trouble.computer.map(EditJudge.short) ?? "the other computer") lets nobody in"
+        case .closed: return "closed to SSH"
+        case .gone: return "not on \(trouble.computer.map(EditJudge.short) ?? "this Mac")"
         default: return "does not start"
+        }
+    }
+
+    /// In the menu of the accounts: the one that was chosen on another computer, when it is not among those there.
+    static func lost(on computer: String, _ trouble: EditJudge.Trouble?) -> String {
+        let one = "The one on \(EditJudge.short(computer)), "
+        switch trouble?.kind {
+        case .away: return one + "which is away"
+        case .shut, .strange: return one + "which lets nobody in"
+        case .gone: return one + "which has no Claude Code"
+        default: return one + (trouble.map(short) ?? "not signed in")
         }
     }
 
@@ -279,6 +372,12 @@ enum EditDialog {
         let edit: NSApplication.ModalResponse, again: NSApplication.ModalResponse?
         /// And when it closes for a sign-in or an update.
         static let leaves = NSApplication.ModalResponse(7001)
+        /// Which Claude account is asked. And when one was chosen there: the window comes up again at once, with everything else as it was.
+        let accounts = NSPopUpButton()
+        static let turns = NSApplication.ModalResponse(7002)
+        enum Turn: Equatable { case account(EditJudge.Account), computer }
+        private(set) var turn: Turn?
+        private let account: EditJudge.Account, style: EditStyle
         /// What there is a button for.
         private(set) var helps = [NSButton]()
         private var advice = [Advice]()
@@ -296,8 +395,9 @@ enum EditDialog {
 
         /// `offered` is who was to decide when the window came up first. It comes up again when a level is wrong.
         init(_ style: EditStyle, _ subject: Subject, _ options: EditOptions, minds: [EditJudge.Mind], offered: EditJudge.Agent? = nil, last: EditJudge.Agent? = nil, standings: [EditJudge.Mind: EditJudge.Standing] = EditJudge.standings,
+             logins: [EditJudge.Login] = EditJudge.logins, account: EditJudge.Account = EditJudge.account, computer: String? = EditJudge.computer, absence: EditJudge.Trouble? = EditJudge.away,
              models: (EditJudge.Mind) -> [EditJudge.Model] = EditJudge.models, message: String?) {
-            (self.minds, self.standings, self.subject, began) = (minds, standings, subject, offered ?? options.agent)
+            (self.minds, self.standings, self.subject, self.style, self.account, began) = (minds, standings, subject, style, account, offered ?? options.agent)
             // The window can be up again, because a level was wrong. An effort that was set by hand before that still is one.
             hasEffort = options.agent.isSame(as: began) && options.agent.effort != began.effort
             var choices = Dictionary(uniqueKeysWithValues: minds.map { ($0, models($0)) })
@@ -359,8 +459,8 @@ enum EditDialog {
                 offer(EditDialog.named(mind, nil, of: models), .init(mind: mind))
                 // One the tool is too old for is shown all the same, with what to do. Only Claude Code can be updated from here.
                 for model in models {
-                    let name = EditDialog.named(mind, model, of: models), isKnown = model.isKnown(to: standings[mind]?.version)
-                    offer(isKnown ? name : mind == .claude ? "\(name), update first…" : "\(name), needs a newer \(mind.program)", isKnown || mind == .claude ? .init(mind: mind, model: model.id) : nil)
+                    let name = EditDialog.named(mind, model, of: models), isKnown = model.isKnown(to: standings[mind]?.version), canUpdate = mind == .claude && standings[mind]?.computer == nil
+                    offer(isKnown ? name : canUpdate ? "\(name), update first…" : "\(name), needs a newer \(mind.program)", isKnown || canUpdate ? .init(mind: mind, model: model.id) : nil)
                 }
                 // One that was set by hand.
                 if mind == options.mind, let own = options.model, !models.contains(where: { $0.id == own }) { offer(EditJudge.title(of: own, mind), .init(mind: mind, model: own)) }
@@ -376,8 +476,17 @@ enum EditDialog {
                 let agent = wanted.first { $0.mind == mind } ?? .init(mind: mind)
                 part()
                 // It has to be the tool's own trouble that can be helped, and not only that the model is too new for it.
-                if let errand = EditJudge.errand(for: .init(mind: mind), standings) { offer(errand.title(mind), agent) } else { offer("\(mind.title), \(mind == away ? "being updated" : EditDialog.short(trouble))", nil) }
+                if let errand = EditJudge.errand(for: .init(mind: mind), standings), !errand.isOfAccounts { offer(errand.title(mind), agent) } else { offer("\(mind.title), \(mind == away ? "being updated" : EditDialog.short(trouble))", nil) }
             }
+            // Where there is no Claude at all, this is the only way to one that is elsewhere. Otherwise the menu of the accounts has it.
+            let hasAccounts = !logins.isEmpty || computer != nil
+            if !hasAccounts, standings[.claude] == nil, !minds.contains(.claude), !minds.isEmpty, subject.missing == nil {
+                part()
+                let item = NSMenuItem(title: "Claude on Another Computer…", action: nil, keyEquivalent: "")
+                item.representedObject = Turn.computer
+                popup.menu?.addItem(item)
+            }
+            list(logins, computer, absence)
             efforts.autoenablesItems = false
             efforts.addItems(withTitles: EditJudge.Effort.common.map(\.title))
             wish = options.agent.effort
@@ -385,6 +494,9 @@ enum EditDialog {
                 menu.target = self
                 menu.action = #selector(changed)
             }
+            accounts.target = self
+            accounts.action = #selector(turned)
+            accounts.setAccessibilityLabel("Claude account")
             popup.setAccessibilityLabel("What stays is decided by")
             efforts.setAccessibilityLabel("Effort")
             func small(_ label: NSTextField) {
@@ -420,7 +532,9 @@ enum EditDialog {
             popup.widthAnchor.constraint(lessThanOrEqualToConstant: 205).isActive = true
             // Without the footage nothing is decided.
             let isOpen = subject.missing == nil
-            var rows: [NSView] = isOpen ? [row([label("Decided by"), popup] + effort), explanation] : []
+            // The longest address would take the room of the words before it.
+            accounts.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            var rows: [NSView] = isOpen ? [row([label("Decided by"), popup] + effort)] + (hasAccounts ? [row([label("Claude account:"), accounts])] : []) + [explanation] : []
             advice = isOpen ? EditDialog.advice(minds: minds, wanted: wanted, standings: standings).filter { $0.errand != nil || away == nil || ![away, .own].contains($0.agent.mind) } : []
             for (index, advice) in advice.enumerated() {
                 let line = NSTextField(wrappingLabelWithString: advice.text)
@@ -429,7 +543,10 @@ enum EditDialog {
                 let button = NSButton(title: errand.title(advice.agent.mind), target: self, action: #selector(help))
                 (button.controlSize, button.font, button.tag) = (.small, .systemFont(ofSize: NSFont.systemFontSize(for: .small)), index)
                 helps.append(button)
-                rows.append(row([line, button]))
+                let both = row([line, button])
+                // Beside the button there is less room, and what does not fit into one line goes on in the next.
+                line.preferredMaxLayoutWidth = Self.width - button.fittingSize.width - both.spacing
+                rows.append(both)
             }
             if subject.picks.count > 1 {
                 for last in subject.picks { picks.addItem(withTitle: EditDialog.named(last, isCut: last.found == .footage && kept?.found == .made)) }
@@ -449,7 +566,7 @@ enum EditDialog {
             stack.spacing = 8
             let decides = subject.picks.count > 1 ? 1 : 0
             if decides > 0 { stack.setCustomSpacing(14, after: rows[0]) }
-            if isOpen { stack.setCustomSpacing(3, after: rows[decides]) }
+            if isOpen { stack.setCustomSpacing(3, after: rows[decides + (hasAccounts ? 1 : 0)]) }
             if head > 0 { stack.setCustomSpacing(14, after: rows[head - 1]) }
             stack.setCustomSpacing(14, after: rows[rows.count - 3])
             stack.setCustomSpacing(4, after: rows[rows.count - 2])
@@ -462,6 +579,55 @@ enum EditDialog {
             alert.accessoryView = stack
             // Only the levels can be wrong, or a note for which there is no new cut.
             alert.window.initialFirstResponder = note.isEnabled && (message == nil || message == EditDialog.unread(beside: kept)) ? note : speech
+        }
+
+        /// Fills the menu of the accounts: those there are, and what can be done about them.
+        private func list(_ logins: [EditJudge.Login], _ computer: String?, _ absence: EditJudge.Trouble?) {
+            accounts.autoenablesItems = false
+            var isListed = false
+            func offer(_ title: String, _ choice: Any?) {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                (item.representedObject, item.isEnabled) = (choice, choice != nil)
+                accounts.menu?.addItem(item)
+                if case .account(account) = choice as? Turn { accounts.select(item); isListed = true }
+            }
+            let here = logins.filter { $0.account.computer == nil }, there = logins.filter { $0.account.computer != nil }
+            for login in here { offer(EditDialog.named(login, isAlone: computer == nil), Turn.account(login.account)) }
+            if let computer {
+                if !here.isEmpty { accounts.menu?.addItem(.separator()) }
+                for login in there { offer(EditDialog.named(login, isAlone: false), login.standing.trouble == nil || login.account == account ? Turn.account(login.account) : nil) }
+                // It does not answer, or the one that was chosen there is there no more. What is asked is still that one, until somebody
+                // chooses another.
+                if account.computer != nil, !there.contains(where: { $0.account == account }) {
+                    offer(EditDialog.lost(on: computer, absence ?? standings[.claude]?.trouble), Turn.account(account))
+                }
+                if there.isEmpty { offer(EditJudge.Errand.look.title(.claude), EditJudge.Errand.look) }
+            }
+            accounts.menu?.addItem(.separator())
+            if !here.isEmpty { offer(EditJudge.Errand.add.title(.claude), EditJudge.Errand.add) }
+            if account.isAdded { offer(EditJudge.Errand.leave.title(.claude), EditJudge.Errand.leave) }
+            offer(computer == nil ? "Use Another Computer…" : "Change the Other Computer…", Turn.computer)
+            // There is no Claude Code on this Mac, and nobody has said yet which of the others it is to be.
+            if !isListed {
+                accounts.insertItem(withTitle: "None chosen", at: 0)
+                accounts.item(at: 0)?.isEnabled = false
+                accounts.selectItem(at: 0)
+            }
+        }
+
+        /// Whoever does something about Claude's accounts wants Claude, with the model that stands there or that it had the last time.
+        var claude: EditJudge.Agent { mind == .claude ? agent : EditOptions.last(style).flatMap { $0.mind == .claude ? $0 : nil } ?? .init(mind: .claude) }
+
+        /// Something was chosen among the accounts.
+        @objc private func turned(_ sender: NSPopUpButton) {
+            let choice = sender.selectedItem?.representedObject
+            if let errand = choice as? EditJudge.Errand {
+                pressed = .init(text: "", errand: errand, agent: claude)
+                makeRoom()
+            } else if let choice = choice as? Turn, choice != .account(account) {
+                turn = choice
+                if NSApp.modalWindow != nil { NSApp.stopModal(withCode: Self.turns) }
+            }
         }
 
         /// Whoever has typed a wish, or chosen somebody else to decide, wants a new cut: Return is for that one then. Having somebody sign in
@@ -482,7 +648,7 @@ enum EditDialog {
             // An Edit Vlog with nobody to ask yet.
             guard !minds.isEmpty || subject.missing != nil else { return "Edit Vlog goes by what was said, and Claude or ChatGPT has to judge that. Sound and picture stay on this Mac." }
             let isMetered = standings[agent.mind]?.isMetered == true, longer = agent.mind == .own ? nil : EditDialog.explain(agent.effort, isMetered: isMetered)
-            return [EditDialog.explain(agent.mind, isMetered: isMetered), longer].compactMap { $0 }.joined(separator: " ")
+            return [EditDialog.explain(agent.mind, isMetered: isMetered, computer: standings[agent.mind]?.computer), longer].compactMap { $0 }.joined(separator: " ")
         }
 
         /// Only offer Ultra for an explicit Codex model that lists it. For other efforts the default follows the first model.
@@ -500,6 +666,11 @@ enum EditDialog {
 
         @objc private func changed(_ sender: Any? = nil) {
             if sender as? NSPopUpButton === efforts { (wish, hasEffort) = (EditJudge.Effort.allCases.first { $0.title == efforts.titleOfSelectedItem } ?? .standard, true) }
+            if popup.selectedItem?.representedObject is Turn {
+                turn = .computer
+                if NSApp.modalWindow != nil { NSApp.stopModal(withCode: Self.turns) }
+                return
+            }
             guard errand == nil else { makeRoom(); return }
             former = agent
             let allowed = can(agent), choices = allowed.contains(.ultra) ? EditJudge.Effort.allCases : EditJudge.Effort.common
@@ -537,7 +708,7 @@ enum EditDialog {
         private var errand: EditJudge.Errand? { pressed?.errand ?? EditJudge.errand(for: agent, standings) }
         /// As it is chosen. The rules on this Mac do not think, so there is no effort of theirs to tell apart.
         private var agent: EditJudge.Agent {
-            guard var agent = pressed?.agent ?? popup.selectedItem?.representedObject as? EditJudge.Agent, agent.mind != .own else { return .init(mind: .own, effort: began.mind == .own ? began.effort : .standard) }
+            guard var agent = pressed?.agent ?? popup.selectedItem?.representedObject as? EditJudge.Agent ?? (turn == nil ? nil : former), agent.mind != .own else { return .init(mind: .own, effort: began.mind == .own ? began.effort : .standard) }
             // Somebody who has to sign in first comes with the effort of the last time, which the menu of a stand-in does not show. What is set
             // there by hand counts for more.
             if hasEffort || agent.effort == .standard { agent.effort = nearest(wish, agent) }
@@ -567,9 +738,9 @@ enum EditDialog {
 
     /// Saves a picture of the window without showing it. For checking how it looks on a Mac with no display to look at.
     static func picture(_ style: EditStyle, to url: URL, subject: Subject? = nil, options: EditOptions? = nil, minds: [EditJudge.Mind] = [.claude, .codex, .own], last: EditJudge.Agent? = nil,
-                        standings: [EditJudge.Mind: EditJudge.Standing] = [:], models: (EditJudge.Mind) -> [EditJudge.Model] = EditJudge.models, message: String? = nil) -> Bool {
+                        standings: [EditJudge.Mind: EditJudge.Standing] = [:], logins: [EditJudge.Login] = [], account: EditJudge.Account = .own, computer: String? = nil, absence: EditJudge.Trouble? = nil, models: (EditJudge.Mind) -> [EditJudge.Model] = EditJudge.models, message: String? = nil) -> Bool {
         let subject = subject ?? Subject(name: "Phones – \(style.title)", clips: 64, seconds: 4325, isWhole: true, left: [("title", 3), ("connected clip", 2)], takes: 720)
-        let alert = Screen(style, subject, options ?? .remembered(style, minds: minds), minds: minds, last: last, standings: standings, models: models, message: message).alert
+        let alert = Screen(style, subject, options ?? .remembered(style, minds: minds), minds: minds, last: last, standings: standings, logins: logins, account: account, computer: computer, absence: absence, models: models, message: message).alert
         // Light, so that the text shows on the picture's white ground.
         alert.window.appearance = NSAppearance(named: .aqua)
         alert.layout()

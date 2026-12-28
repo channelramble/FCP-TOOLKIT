@@ -84,6 +84,7 @@ import AppKit
         if case .failure(let error as EditJudge.Trouble) = result { return error.kind }
         return nil
     }
+    static func problem(_ result: Result<EditDecision, any Error>) -> EditJudge.Trouble? { if case .failure(let error as EditJudge.Trouble) = result { return error }; return nil }
     static func isKept(_ result: Result<EditDecision, any Error>) -> Bool { (try? result.get())?.keep == [1, 2, 3] }
 
     static func openFiles() -> Int { (0..<512).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
@@ -118,7 +119,8 @@ import AppKit
             exit(2)
         }
         try files.createDirectory(at: desk, withIntermediateDirectories: true)
-        unsetenv("CODEX_HOME")
+        // Whoever runs this may be signed in to another account in this very Terminal.
+        for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] { unsetenv(name) }
         keepSettingsHere()
         // Should a tool not be ended any more, this would wait for it forever.
         DispatchQueue.global().asyncAfter(deadline: .now() + 240) {
@@ -134,6 +136,8 @@ import AppKit
         models()
         await questions()
         await errands()
+        await accounts()
+        await elsewhere()
         await deciders()
         await endings()
         await limits()
@@ -1283,10 +1287,10 @@ import AppKit
         choose("Claude (default model)", quick)
         expect(least == .init(mind: .codex) && quick.read(EditOptions()).0.agent == .init(mind: .claude, effort: .low), "less than it can: \(least) \(quick.read(EditOptions()).0.agent)")
         // One that a newer Codex has put in the list. Nothing here can bring Codex up to date, so it is only shown.
-        let late = EditDialog.Screen(.tech, subject, EditOptions(mind: .codex), minds: [.codex, .own], standings: [.codex: .init(tool: tool, version: "0.171.0")], models: { $0 == .codex ? [.init(id: "lamp-1", name: "LAMP-1"), .init(id: "lamp-3", name: "LAMP-3", since: "0.180.0")] : [] }, message: nil)
-        expect(entries(late) == ["ChatGPT (default model)", "LAMP-1", "(LAMP-3, needs a newer Codex)", "-", "This Mac only"], "one this Codex does not know: \(entries(late))")
-        let byHand = EditDialog.Screen(.tech, subject, EditOptions(mind: .codex, model: "lamp-0"), minds: [.codex, .own], models: models, message: nil)
-        expect(entries(byHand) == ["ChatGPT (default model)", "LAMP-1", "LAMP-2", "lamp-0", "-", "This Mac only"] && byHand.read(EditOptions()).0.agent == .init(mind: .codex, model: "lamp-0"), "one that is in no list: \(entries(byHand))")
+        let late = EditDialog.Screen(.tech, subject, EditOptions(mind: .codex), minds: [.codex, .own], standings: [.codex: .init(tool: tool, version: "0.171.0")], logins: [], models: { $0 == .codex ? [.init(id: "lamp-1", name: "LAMP-1"), .init(id: "lamp-3", name: "LAMP-3", since: "0.180.0")] : [] }, message: nil)
+        expect(entries(late) == ["ChatGPT (default model)", "LAMP-1", "(LAMP-3, needs a newer Codex)", "-", "This Mac only", "-", "Claude on Another Computer…"], "one this Codex does not know: \(entries(late))")
+        let byHand = EditDialog.Screen(.tech, subject, EditOptions(mind: .codex, model: "lamp-0"), minds: [.codex, .own], standings: [:], logins: [], models: models, message: nil)
+        expect(entries(byHand) == ["ChatGPT (default model)", "LAMP-1", "LAMP-2", "lamp-0", "-", "This Mac only", "-", "Claude on Another Computer…"] && byHand.read(EditOptions()).0.agent == .init(mind: .codex, model: "lamp-0"), "one that is in no list: \(entries(byHand))")
         let ultra = EditDialog.Screen(.tech, subject, EditOptions(mind: .codex, model: "lamp-0"), minds: all, standings: [:], models: {
             $0 == .codex ? [.init(id: "gpt-6.3-astra", name: "Astra", efforts: [.high, .ultra])] : EditJudge.models($0)
         }, message: nil)
@@ -1450,6 +1454,314 @@ import AppKit
         expect(during.map(\.entry) == ["(Claude, being updated)", "This Mac only", "Update Claude Code…"] && during.map(\.lines) == [[], [], ["Claude Code is too old for this."]], "during an update: \(during)")
         expect(after.map(\.entry) == ["(Claude, does not start)", "This Mac only", "Update Claude Code…"] && after.map(\.lines) == [["Claude Code could not be started. Install it again."], [install], ["Claude Code is too old for this."]], "and without one: \(after)")
         use(claude: claude(), codex: codex())
+    }
+
+    // MARK: Accounts
+
+    /// Several Claude accounts on this Mac. Which one is asked is a matter of the folder Claude Code is given.
+    static func accounts() async {
+        typealias Account = EditJudge.Account
+        /// Claude Code as it is with several accounts: it goes by the folder. What an account is stands in `who` there.
+        let several = """
+        [ "$1" = --version ] && { echo '2.1.358 (Claude Code)'; exit 0; }
+        folder="${CLAUDE_CONFIG_DIR:-$here/own}"; who="$(cat "$folder/who" 2>/dev/null)"
+        if [ "$1 $2" = 'auth status' ]; then
+            [ -n "$who" ] && echo "{\\"loggedIn\\": true, \\"authMethod\\": \\"claude.ai\\", \\"email\\": \\"$who\\", \\"orgId\\": \\"o-$who\\", \\"subscriptionType\\": \\"max\\", \\"planTier\\": \\"$(cat "$folder/plan" 2>/dev/null)\\"}" || echo '{"loggedIn": false, "authMethod": "none"}'
+            exit 0
+        fi
+        if [ "$1 $2" = 'auth login' ]; then
+            stat -f %Lp "$folder" > "$here/mode"; echo "$folder" >> "$here/folders"; echo 'Opening browser to sign in…'
+            [ -f "$here/approves" ] || { echo 'Login failed: nobody lit the lamp' >&2; exit 1; }
+            cp "$here/approves" "$folder/who"; echo max_5x > "$folder/plan"; : > "$folder/.claude.json"; exit 0
+        fi
+        [ "$1 $2" = 'auth logout' ] && { echo "$folder" >> "$here/outs"; rm -f "$folder/who"; exit 0; }
+        env > "$here/env"; printf '%s' "$who" > "$here/asked"
+        [ -f "$folder/out" ] && { echo '{"type":"result","is_error":true,"result":"Failed to authenticate: OAuth session expired"}'; exit 1; }
+        echo '{"structured_output": \(kept)}'
+        """
+        func sign(_ who: String?, _ folder: String, _ plan: String = "max_20x") {
+            try? files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            for (name, text) in [("who", who), ("plan", plan), (".claude.json", "{}")] { if let text { try? text.write(toFile: folder + "/" + name, atomically: true, encoding: .utf8) } }
+        }
+        func who() -> [String?] { EditJudge.logins.map(\.address) }
+        forget()
+        for name in ["approves", "folders", "outs", "mode"] { put(nil, name) }
+        sign("first@example.com", desk.appendingPathComponent("own").path)
+        use(claude: several, codex: codex())
+
+        // Everybody begins with one, and it is Claude Code's own. Its folder is not named to it, because then it would be another one.
+        var minds = await EditJudge.ready(within: 40)
+        expect(minds == [.claude, .codex, .own] && EditJudge.account == .own && EditJudge.logins == [.init(account: .own, address: "first@example.com", plan: "Max 20x", organization: "o-first@example.com", standing: EditJudge.standings[.claude]!)], "the one there is: \(EditJudge.logins)")
+        _ = await ask(.claude)
+        expect(got("asked") == "first@example.com" && !got("env").contains("CLAUDE_CONFIG_DIR"), "it is asked as ever: \(got("asked"))")
+
+        // One more. Nobody approves it, and nothing is left of it.
+        let shelf = Toolkit.support.appendingPathComponent("Claude accounts")
+        func onShelf() -> [String] { (try? files.contentsOfDirectory(atPath: shelf.path)) ?? [] }
+        var said = try? await EditJudge.add()
+        expect(said == "Nobody was signed in. Claude Code says: “Login failed: nobody lit the lamp”" && onShelf().isEmpty && EditJudge.added.isEmpty && EditJudge.account == .own, "nobody approves it: \(said ?? "nothing") \(onShelf())")
+        // The browser is still signed in to the first one. That is no second account, and it is signed out again where it is not needed.
+        put("first@example.com", "approves"); put(nil, "folders"); put(nil, "outs")
+        said = try? await EditJudge.add()
+        expect(said == "That was first@example.com again, which is here already. In the browser, switch to the other account before you approve it." && onShelf().isEmpty && EditJudge.account == .own && got("outs") == got("folders") && !got("outs").isEmpty, "the same one again: \(said ?? "nothing") \(onShelf()) \(got("outs"))")
+        // Stopped while the browser is open.
+        use(claude: several.replacingOccurrences(of: "echo 'Opening browser to sign in…'", with: "echo $$ > \"$here/one\"; exec sleep 50"), codex: codex())
+        put(nil, "one")
+        let waiting = Task { try await EditJudge.add() }
+        let isWaiting = await comes { number("one") != nil } && onShelf().count == 1
+        waiting.cancel()
+        _ = try? await waiting.value
+        expect(isWaiting && onShelf().isEmpty && !isRunning("one") && EditJudge.added.isEmpty, "stopped in the middle: \(onShelf())")
+        use(claude: several, codex: codex())
+        // And then it works. The folder is for nobody else, and from then on it is that account that is asked, by everything.
+        put("second@example.com", "approves"); put(nil, "folders"); put(nil, "outs")
+        said = try? await EditJudge.add()
+        let second = EditJudge.account
+        minds = await EditJudge.ready(within: 40)
+        expect(said == nil && second.isAdded && second.folder.map { [$0] } == EditJudge.added && got("folders") == (second.folder ?? "") + "\n" && got("mode") == "700\n" && got("outs").isEmpty, "one more: \(said ?? "") \(second) \(got("mode"))")
+        expect(minds.first == .claude && who() == ["first@example.com", "second@example.com"] && EditJudge.logins.last?.plan == "Max 5x", "both of them: \(EditJudge.logins)")
+        // Nothing that signs in to another account gets there.
+        for (name, value) in [("ANTHROPIC_API_KEY", "sk-1"), ("CLAUDE_CODE_OAUTH_TOKEN", "t-1")] { setenv(name, value, 1) }
+        _ = await ask(.claude)
+        let env = got("env")
+        expect(got("asked") == "second@example.com" && env.contains("CLAUDE_CONFIG_DIR=\(second.folder ?? "-")\n") && !env.contains("sk-1") && !env.contains("t-1"), "the second one is asked: \(got("asked"))")
+        EditJudge.account = .own
+        _ = await ask(.claude)
+        expect(got("asked") == "first@example.com" && got("env").contains("sk-1"), "and the first one again: \(got("asked"))")
+        for name in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] { unsetenv(name) }
+        do { _ = try await EditJudge.proofread(.init(mind: .claude), [.init(recording: 0, second: 1, text: "Hello")], transcript: "Test") } catch {}
+        expect(got("asked") == "first@example.com", "captions go to the same one")
+
+        // The sign-in of one runs out. The other has nothing to do with it, and signing in again is for the one that needs it.
+        EditJudge.account = second
+        put(nil, "folders")
+        try? "".write(toFile: (second.folder ?? "") + "/out", atomically: true, encoding: .utf8)
+        let out = await ask(.claude)
+        _ = await EditJudge.ready(within: 40)
+        let lacked = EditJudge.standings[.claude]?.lacked
+        EditJudge.account = .own
+        expect(trouble(out) == .sign(app: nil) && lacked == .signIn && EditJudge.standings[.claude]?.lacked == nil, "only one of them: \(out) \(String(describing: lacked))")
+        EditJudge.account = second
+        _ = try? await EditJudge.run(.signIn, .claude)
+        try? files.removeItem(atPath: (second.folder ?? "") + "/out")
+        _ = await EditJudge.ready(within: 40)
+        expect(got("folders") == (second.folder ?? "") + "\n" && EditJudge.standings[.claude]?.lacked == nil, "it signs in again where it was: \(got("folders"))")
+        // Signed out in one of them, Claude can be asked with the other, and the window has to say which.
+        sign("", second.folder ?? "")
+        minds = await EditJudge.ready(within: 40)
+        expect(minds == [.codex, .own] && EditJudge.standings[.claude]?.trouble?.kind == .sign(app: nil), "the one that is asked is out: \(minds)")
+        EditJudge.account = .own
+        expect(EditJudge.minds == [.claude, .codex, .own], "and with the first one: \(EditJudge.minds)")
+        sign("second@example.com", second.folder ?? "")
+
+        // Folders somebody made by hand for the Terminal are found, and are nobody's to delete. One that is the first account once more is not shown twice.
+        sign("work@example.com", home.path + "/.claude-work", "team_premium"); sign("first@example.com", home.path + "/.claude-again")
+        try? files.createDirectory(atPath: home.path + "/.claude-old", withIntermediateDirectories: true)
+        _ = await EditJudge.ready(within: 40)
+        let work = Account(folder: home.path + "/.claude-work")
+        expect(who() == ["first@example.com", "second@example.com", "work@example.com"] && EditJudge.logins.last?.plan == "Team premium" && EditJudge.logins.last?.account == work && !work.isAdded, "made by hand: \(EditJudge.logins.map { [$0.address, $0.plan] })")
+        put(nil, "outs")
+        EditJudge.account = work
+        await EditJudge.leave(work)
+        await EditJudge.leave(.own)
+        // Nor when it was written into the settings as if it had been added.
+        UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: "edit.accounts") ?? []) + [home.path + "/.claude-work"], forKey: "edit.accounts")
+        await EditJudge.leave(work)
+        expect(files.fileExists(atPath: home.path + "/.claude-work/who") && got("outs").isEmpty && EditJudge.account == work && files.fileExists(atPath: desk.appendingPathComponent("own/who").path), "nobody signs those out from here: \(got("outs"))")
+        UserDefaults.standard.set([second.folder ?? ""], forKey: "edit.accounts")
+        for name in ["work", "again", "old"] { try? files.removeItem(atPath: home.path + "/.claude-" + name) }
+
+        // The one that was added goes again, and everything is as it was in the beginning.
+        EditJudge.account = second
+        await EditJudge.leave(second)
+        minds = await EditJudge.ready(within: 40)
+        expect(got("outs") == (second.folder ?? "") + "\n" && onShelf().isEmpty && EditJudge.added.isEmpty && EditJudge.account == .own && who() == ["first@example.com"] && minds.first == .claude, "and it goes: \(onShelf()) \(who())")
+        // Its folder was thrown away by hand. Nobody else is asked in its place without a word.
+        UserDefaults.standard.set(["folder": second.folder ?? ""], forKey: "edit.account")
+        minds = await EditJudge.ready(within: 40)
+        expect(!minds.contains(.claude) && EditJudge.standings[.claude]?.trouble?.kind == .sign(app: nil), "a folder that is gone: \(minds)")
+        // An old Claude Code that knows no plan by its size, and one with a key.
+        forget()
+        expect(EditJudge.login(.own, #"{"loggedIn": true, "email": "a@example.com", "subscriptionType": "pro"}"#, .init(tool: desk)).plan == "Pro" && EditJudge.login(.own, #"{"loggedIn": true, "authMethod": "api_key"}"#, .init(tool: desk, isMetered: true)).plan == "API key", "plans")
+        for name in ["own", "approves"] { try? files.removeItem(at: desk.appendingPathComponent(name)) }
+    }
+
+    /// The accounts of another computer. What stands in for ssh runs the very command it is given on this Mac, with another home folder.
+    static func elsewhere() async {
+        typealias Account = EditJudge.Account
+        let there = desk.appendingPathComponent("elsewhere"), work = there.path + "/.claude-work"
+        /// Claude Code over there. It cannot know the stand-ins' folder but by its own.
+        func install(_ version: String = "2.1.358", _ rest: String = "") {
+            script(there.appendingPathComponent(".local/bin/claude"), """
+            [ "$1" = --version ] && { echo '\(version) (Claude Code)'; exit 0; }
+            folder="${CLAUDE_CONFIG_DIR:-$HOME/own}"; who="$(cat "$folder/who" 2>/dev/null)"
+            [ "$1 $2" = 'auth status' ] && { [ -n "$who" ] && echo "{\\"loggedIn\\": true, \\"authMethod\\": \\"claude.ai\\",
+              \\"email\\": \\"$who\\", \\"planTier\\": \\"pro\\"}" || echo '{"loggedIn": false}'; exit 0; }
+            \(rest)
+            printf x >> "$here/calls"; printf '%s' "$who" > "$here/asked"; printf '%s\\n' "$@" > "$here/told"; cat > "$here/question"; pwd > "$here/where"; echo "$CLAUDE_CODE_SAFE_MODE" > "$here/mode"
+            for word in "$@"; do [ "$last" = --system-prompt-file ] && { cat "$word" > "$here/rules"; echo "$word" > "$here/place"; }; last="$word"; done
+            cat "$here/answer"
+            """)
+            // Whether the Keychain is open to whoever comes in.
+            script(there.appendingPathComponent(".local/bin/security"), "exit \(isClosed ? 36 : 0)")
+        }
+        var isClosed = false
+        /// ssh: writes down how it was called, greets as some computers do, and goes there.
+        func connect(_ lines: String = "echo 'Welcome to the lamp shop'; env -i HOME='\(there.path)' PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR=\"$TMPDIR\" /bin/zsh -c \"$command\"") {
+            let ssh = script(desk.appendingPathComponent("ssh"), "printf '%s\\n' \"$@\" > \"$here/ssh.told\"; for command in \"$@\"; do :; done\n\(lines)")
+            use(claude: claude(version: "2.1.358", signedIn: #"{"loggedIn": true, "authMethod": "claude.ai", "email": "me@example.com", "planTier": "max_20x"}"#), codex: codex(), more: ["sshTool": ssh.path])
+        }
+        for (who, folder) in [("me@example.com", there.path + "/own"), ("work@example.com", work)] {
+            try? files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try? who.write(toFile: folder + "/who", atomically: true, encoding: .utf8); try? "{}".write(toFile: folder + "/.claude.json", atomically: true, encoding: .utf8)
+        }
+        forget()
+        install(); connect()
+        put("{\"type\":\"result\",\"structured_output\":\(kept),\"modelUsage\":{\"claude-opus-5-6\":{\"outputTokens\":9}}}", "answer")
+
+        // Names, as ssh takes them. None of them can be an option.
+        for (name, isOne, short) in [("studio", true, "studio"), ("me@100.64.0.7", true, "100.64.0.7"), ("ssh://me@studio.local:2222", true, "studio.local"), ("me@fd7a:115c::1", true, "fd7a:115c::1"), ("Büro", true, "Büro"),
+                                     ("-oProxyCommand=x", false, ""), ("a b", false, ""), ("", false, ""), ("studio;id", false, ""), ("$(id)", false, "")] {
+            expect(EditJudge.isComputer(name) == isOne && (!isOne || EditJudge.short(name) == short), "“\(name)”: \(EditJudge.isComputer(name)) \(EditJudge.short(name))")
+        }
+        // Nobody has set one: nothing goes out of this Mac.
+        put(nil, "ssh.told")
+        _ = await EditJudge.ready(within: 40)
+        expect(got("ssh.told").isEmpty && EditJudge.logins.count == 1, "without another computer: \(got("ssh.told"))")
+
+        EditJudge.computer = "me@studio"
+        var minds = await EditJudge.ready(within: 40, isWanted: true)
+        let away = Account(computer: "me@studio", folder: work)
+        expect(EditJudge.logins.map(\.account) == [.own, .init(computer: "me@studio"), away] && EditJudge.logins.map(\.address) == ["me@example.com", "me@example.com", "work@example.com"] && EditJudge.logins.last?.plan == "Pro" && EditJudge.away == nil, "what is there: \(EditJudge.logins)")
+        expect(EditJudge.account == .own && EditJudge.standings[.claude]?.computer == nil && minds.first == .claude, "and it is still this Mac that is asked")
+        let told = got("ssh.told").components(separatedBy: "\n")
+        expect(told.contains("BatchMode=yes") && told.firstIndex(of: "--").map { told[$0 + 1] } == "me@studio" && told.contains("ControlMaster=no"), "how it is called: \(told)")
+
+        // Asked over there: the same words as here, with nothing of them on a command line but the form.
+        EditJudge.account = away
+        minds = await EditJudge.ready(within: 40)
+        expect(minds.first == .claude && EditJudge.standings[.claude]?.version == "2.1.358" && EditJudge.standings[.claude]?.computer == "me@studio" && EditJudge.tool(.claude)?.lastPathComponent == "ssh", "the one there: \(EditJudge.standings)")
+        expect(EditJudge.state == "For edits, Claude Code is asked on another computer, and Codex is on this Mac.", EditJudge.state)
+        put(nil, "calls")
+        let transcript = "    1 0.5 +0.5 2.0s | It's the “lamp”, isn't it? $HOME `date` \\n é 灯\n    2 3.0 +0.5 1.0s | Yes"
+        var answer = await ask(.claude, model: "claude-opus-5-6", effort: .max, transcript: transcript)
+        let words = got("told").components(separatedBy: "\n")
+        expect(isKept(answer) && got("asked") == "work@example.com" && got("question") == transcript && got("rules") == "Decide what stays. \(mark)" && got("calls") == "x", "a question: \(answer) \(got("question")) \(got("rules"))")
+        expect((try? answer.get())?.model == nil && words.firstIndex(of: "--model").map { words[$0 + 1] } == "claude-opus-5-6" && words.firstIndex(of: "--effort").map { words[$0 + 1] } == "max" && words.firstIndex(of: "--tools").map { words[$0 + 1] } == "" && words.firstIndex(of: "--setting-sources").map { words[$0 + 1] } == "" && words.contains("--no-session-persistence") && words.contains(EditJudge.schema), "with everything it is asked with here: \(words)")
+        let place = got("place").trimmingCharacters(in: .whitespacesAndNewlines)
+        expect(!place.isEmpty && !files.fileExists(atPath: place) && got("where").contains("fcp-toolkit-") && !got("ssh.told").contains("lamp") && !got("ssh.told").contains("work@"), "nothing stays there, and nothing of it is on ssh's command line: \(place)")
+        // Its own model: none is named.
+        EditJudge.account = .init(computer: "me@studio")
+        answer = await ask(.claude)
+        expect(isKept(answer) && got("asked") == "me@example.com" && !got("told").contains("--model"), "Claude Code's own there, with its own model: \(answer)")
+        // A review of captions can come without a look at the tools before it.
+        EditJudge.account = away
+        EditJudge.forgetThere()
+        put("{\"structured_output\": {\"fixes\": [{\"n\": 1, \"text\": \"Hello there\"}]}}", "answer")
+        let fixes = try? await EditJudge.proofread(.init(mind: .claude), [.init(recording: 0, second: 1, text: "Hallo there")], transcript: "Test")
+        expect(fixes == [0: "Hello there"] && got("asked") == "work@example.com", "captions: \(String(describing: fixes))")
+
+        // What Claude says there comes back as it does here.
+        put(#"{"type":"result","is_error":true,"result":"You've hit your limit · resets 7:49am (Europe/Berlin)"}"#, "answer")
+        answer = await ask(.claude)
+        expect(trouble(answer) == .plan(until: "7:49am"), "used up: \(answer)")
+        // Its own account can be one with a key in its settings there. One with a folder of its own has none.
+        put(#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#, "answer")
+        put(nil, "calls")
+        answer = await ask(.claude)
+        let once = got("calls")
+        put(nil, "calls")
+        EditJudge.account = .init(computer: "me@studio")
+        answer = await ask(.claude)
+        expect(once == "x" && got("calls") == "xx" && got("mode") == "1\n" && trouble(answer) == .sign(app: nil), "with its settings: \(once) \(got("calls")) \(answer)")
+        if case .failure(let error) = answer { expect(error.localizedDescription == "Claude Code on studio is not signed in to that account. Sign in there.", error.localizedDescription) }
+        expect(EditJudge.standings[.claude]?.lacked == nil && EditJudge.errand(for: .init(mind: .claude), [.claude: .init(tool: desk, trouble: problem(answer), computer: "me@studio")]) == .look, "nobody can sign in there from here")
+
+        // Whoever wanted to know is gone: Claude over there does not think on for nobody. ssh ends, and what it had started does not notice. The
+        // second one does not listen, and is ended all the same.
+        for isDeaf in [false, true] {
+            install("2.1.358", "echo $$ > \"$here/two\"; trap \(isDeaf ? "''" : "'echo ended > \"$here/ended\"; exit 143'") TERM; n=0; while [ $n -lt 400 ]; do sleep 0.1; n=$((n+1)); done")
+            // The far side is a session of its own, as it is under sshd: nothing that is done to ssh reaches it.
+            connect("""
+            env -i HOME='\(there.path)' PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$TMPDIR" /usr/bin/perl -e 'use POSIX; my $p = fork; if (!$p) { POSIX::setsid(); exec "/bin/zsh", "-c", $ARGV[0] } $SIG{TERM} = sub { exit 0 }; waitpid $p, 0; exit($? >> 8)' "$command" <&0 & far=$!
+            trap 'kill $far; exit 255' TERM; wait $far
+            """)
+            for name in ["two", "ended"] { put(nil, name) }
+            let asking = Task { await ask(.claude) }
+            let isAsking = await comes { number("two") != nil }
+            asking.cancel()
+            _ = await asking.value
+            let isOver = await comes(within: 15) { !isRunning("two") }
+            expect(isAsking && isOver && got("ended") == (isDeaf ? "" : "ended\n"), "it goes on for nobody\(isDeaf ? ", deaf" : ""): \(isAsking) \(isOver) \(got("ended"))")
+        }
+        install(); connect()
+
+        // What ssh says when it does not get there. Nobody waits long, and nobody is told to look at the internet connection.
+        EditJudge.account = away
+        for (words, status, kind, text) in [("ssh: connect to host studio port 22: Operation timed out", 255, .away, "studio could not be reached. Is it on, and Tailscale too, if you use it?"),
+                                            ("ssh: Could not resolve hostname studio: nodename nor servname provided, or not known", 255, .away, "studio could not be reached. Is it on, and Tailscale too, if you use it?"),
+                                            ("me@studio: Permission denied (publickey,password,keyboard-interactive).", 255, .shut, "studio does not let this Mac in without a password. It needs an SSH key for that."),
+                                            ("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", 255, .strange, "studio has another SSH key than the last time, so nothing was sent there."),
+                                            ("'exec' is not recognized as an internal or external command", 1, .start, "Claude Code on studio could not be started.")] as [(String, Int, Kind, String)] {
+            connect("echo \"\(words)\" >&2; exit \(status)")
+            minds = await EditJudge.ready(within: 40)
+            let standing = EditJudge.standings[.claude]
+            expect(minds == [.codex, .own] && standing?.trouble?.kind == kind && standing?.trouble?.localizedDescription == text && text.count <= 90 && EditJudge.errand(for: .init(mind: .claude), EditJudge.standings) == .look, "“\(words)”: \(String(describing: standing))")
+            EditJudge.forgetThere()
+            answer = await ask(.claude)
+            expect(trouble(answer) == kind, "and a question: \(answer)")
+        }
+        // The line breaks while Claude thinks.
+        connect(); _ = await EditJudge.ready(within: 40)
+        connect("echo 'client_loop: send disconnect: Broken pipe' >&2; exit 255")
+        answer = await ask(.claude)
+        expect(trouble(answer) == .away && (problem(answer)?.isLasting == false), "the line breaks: \(answer)")
+        // No Claude Code there, an old one, and nobody signed in.
+        connect()
+        try? files.removeItem(at: there.appendingPathComponent(".local"))
+        _ = await EditJudge.ready(within: 40)
+        expect(EditJudge.away?.kind == .gone && EditJudge.away?.localizedDescription == "There is no Claude Code on studio.", "none there: \(String(describing: EditJudge.away))")
+        install("2.1.90"); _ = await EditJudge.ready(within: 40)
+        expect(EditJudge.away?.kind == .update && EditJudge.away?.localizedDescription == "Claude Code on studio is too old for this.", "an old one: \(String(describing: EditJudge.away))")
+        install("2.1.340"); _ = await EditJudge.ready(within: 40)
+        let opus = EditJudge.Agent(mind: .claude, model: "claude-opus-5-6")
+        expect(!EditJudge.has("claude-opus-5-6", .claude, EditJudge.standings) && EditJudge.errand(for: opus, EditJudge.standings) == nil && EditJudge.errand(for: opus, [.claude: .init(tool: desk, version: "2.1.340")]) == .update, "too old for a model, and nobody can update it from here")
+        install()
+        // The one that was chosen is signed out there. The others are there still.
+        try? files.removeItem(atPath: work + "/who"); minds = await EditJudge.ready(within: 40)
+        expect(minds == [.codex, .own] && EditJudge.logins.map(\.account) == [.own, .init(computer: "me@studio")] && EditJudge.standings[.claude]?.trouble?.kind == .sign(app: nil), "signed out there: \(EditJudge.standings)")
+        try? files.removeItem(atPath: there.path + "/own/who"); _ = await EditJudge.ready(within: 40)
+        expect(EditJudge.away?.kind == .sign(app: nil) && EditJudge.logins.count == 1, "nobody is signed in there: \(String(describing: EditJudge.away))")
+        // Or so it seems: a Mac keeps the sign-ins in its Keychain, and that one is closed to whoever comes in through SSH.
+        isClosed = true
+        install(); _ = await EditJudge.ready(within: 40)
+        expect(EditJudge.away?.kind == .closed && EditJudge.logins.count == 1 && EditJudge.away.map(EditDialog.short) == "closed to SSH" && EditJudge.away?.localizedDescription == "studio keeps Claude’s sign-in closed to SSH, as Macs do. Sign in there once through SSH.", "a closed Keychain: \(String(describing: EditJudge.away))")
+        // One that is signed in from a file can be asked all the same.
+        try? "work@example.com".write(toFile: work + "/who", atomically: true, encoding: .utf8); minds = await EditJudge.ready(within: 40)
+        expect(minds.first == .claude && EditJudge.away == nil && EditJudge.logins.map(\.account) == [.own, away], "a closed Keychain, and one signed in from a file: \(EditJudge.logins)")
+        isClosed = false
+
+        // A computer that is only in the menu holds nobody up. The one that is asked has the time it needs.
+        connect("sleep 3; echo 'ssh: connect to host studio port 22: Operation timed out' >&2; exit 255")
+        EditJudge.account = .own
+        var began = Date()
+        minds = await EditJudge.ready(within: 40)
+        let quick = Date().timeIntervalSince(began)
+        EditJudge.account = away
+        began = Date()
+        _ = await EditJudge.ready(within: 40)
+        expect(minds.first == .claude && (1.4...2.8).contains(quick) && Date().timeIntervalSince(began) > 2.9 && EditJudge.away?.kind == .away, "how long it is waited for: \(quick) and \(Date().timeIntervalSince(began)) s")
+        // Another computer, or none any more: nothing that was chosen there is left.
+        EditJudge.computer = "attic"
+        expect(EditJudge.account == .own && EditJudge.away == nil && EditJudge.logins.allSatisfy { $0.account.computer == nil }, "another one: \(EditJudge.account)")
+        EditJudge.account = .init(computer: "attic", folder: work)
+        EditJudge.computer = nil
+        expect(EditJudge.account == .own && EditJudge.computer == nil, "and none: \(EditJudge.account)")
+        UserDefaults.standard.set(["computer": "attic"], forKey: "edit.account")
+        expect(EditJudge.account == .own, "one that belongs to no computer that is set")
+        forget()
+        use(claude: claude(), codex: codex())
+        try? files.removeItem(at: there)
     }
 
     // MARK: The window, answered
@@ -1668,6 +1980,126 @@ import AppKit
         options = await ask(claude: true, codex: true, picks: [last], { press(leave, $0); press("Cancel", $0) })
         expect(options == nil && EditOptions.remembered(.tech, minds: [.claude]).leaveCuts, "cancelled: \(String(describing: options))")
         forget()
+
+        // The accounts. Two on this Mac and two on another computer, one of which is an old one with nobody signed in.
+        func menu(_ alert: NSAlert) -> NSPopUpButton? { find(NSPopUpButton.self, in: alert.accessoryView).first { $0.accessibilityLabel() == "Claude account" } }
+        func titles(_ alert: NSAlert) -> [String] { menu(alert)?.itemArray.map { $0.isSeparatorItem ? "-" : $0.isEnabled ? $0.title : "(\($0.title))" } ?? [] }
+        func words(_ alert: NSAlert) -> String { find(NSTextField.self, in: alert.accessoryView).map(\.stringValue).joined(separator: "\n") }
+        func decides(_ alert: NSAlert) -> String { find(NSPopUpButton.self, in: alert.accessoryView).first { $0.accessibilityLabel() == "What stays is decided by" }?.titleOfSelectedItem ?? "" }
+        let second = home.path + "/.claude-second", there = desk.appendingPathComponent("elsewhere")
+        try? files.createDirectory(atPath: second, withIntermediateDirectories: true)
+        try? "{}".write(toFile: second + "/.claude.json", atomically: true, encoding: .utf8)
+        func status(_ who: String, _ plan: String) -> String { "{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"\(who)\", \"planTier\": \"\(plan)\"}" }
+        let several = claude("exit 1", version: "2.1.358", signedIn: "'; [ -z \"$CLAUDE_CONFIG_DIR\" ] && cat \"$here/first\" || cat \"$here/second\"; : '")
+        put(status("first@example.com", "max_20x"), "first"); put(status("second@example.com", "max_5x"), "second")
+        func look(_ more: [String: String] = [:], isWanted: Bool = false) async -> [Mind] {
+            use(claude: several, codex: codex(), more: more)
+            return await EditJudge.ready(within: 40, isWanted: isWanted)
+        }
+        func open(_ minds: [Mind], after before: EditOptions? = nil, remark: String? = nil, line: Int = #line, _ turns: ((NSAlert) -> Void)...) -> EditOptions? {
+            var subject = EditDialog.Subject(name: "Lamps – Edit Tech", clips: 1, seconds: 61, isWhole: false, left: [], takes: 30)
+            (subject.before, subject.remark) = (before, remark)
+            (Self.turns, windows) = (turns, (0, 0))
+            let options = EditDialog.ask(.tech, subject, minds: minds)
+            expect(windows.shown == turns.count && windows.stuck == 0, "\(windows.shown) windows of \(turns.count), and \(windows.stuck) that did not close", line: line)
+            return options
+        }
+        EditOptions(mind: .claude, model: opus.model, effort: .max).remember(.tech)
+        var minds = await look(), seen = [String]()
+        // Another account: the window comes up again with everything as it was, and that one is asked from then on, also when it is closed after that.
+        options = open(minds, { seen = titles($0); type("Keep the test", "Note about this video", $0); type("-6", "Speech level in dB", $0); pick("High", $0); pick("second@example.com, Max 5x", $0) },
+                       { seen += [menu($0)?.titleOfSelectedItem ?? "", decides($0)]; press("Edit", $0) })
+        expect(seen == ["first@example.com, Max 20x", "second@example.com, Max 5x", "-", "Add Another Account…", "Use Another Computer…", "second@example.com, Max 5x", "Claude Opus 5.6"], "the menu: \(seen)")
+        expect(options == EditOptions(mind: .claude, model: opus.model, levels: .init(speech: -6), note: "Keep the test") && EditJudge.account == .init(folder: second) && kept() == .init(mind: .claude, model: opus.model), "another account: \(String(describing: options)) \(EditJudge.account)")
+        EditOptions(mind: .claude, model: opus.model, effort: .max).remember(.tech)
+        options = open(minds, { pick("first@example.com, Max 20x", $0) }, { press("Cancel", $0) })
+        expect(options == nil && EditJudge.account == .own, "chosen, and the window closed: \(EditJudge.account)")
+        // Whoever chooses an account of Claude's wants Claude.
+        options = open(minds, { pick("ChatGPT (Codex)", $0); pick("second@example.com, Max 5x", $0) }, { press("Edit", $0) })
+        expect(options?.agent == .init(mind: .claude, model: opus.model, effort: .max), "and Claude with it: \(String(describing: options))")
+        // Signed out in one of them, and somebody stands in. With the other account it is Claude again, as it was the last time.
+        put("{\"loggedIn\": false}", "second")
+        minds = await look()
+        options = open(minds, { seen = [decides($0), menu($0)?.titleOfSelectedItem ?? "", words($0).contains("Claude Code is not signed in.") ? "why" : ""]; pick("first@example.com, Max 20x", $0) }, { seen.append(decides($0)); press("Edit", $0) })
+        expect(minds == [.codex, .own] && seen == ["ChatGPT (Codex)", ".claude-second, not signed in", "why", "Claude Opus 5.6"] && options?.agent == .init(mind: .claude, model: opus.model, effort: .max), "one of them is out: \(seen) \(String(describing: options))")
+        put(status("second@example.com", "max_5x"), "second")
+        // What is done about the accounts takes a while, so the window goes away for it, and it is for Claude in any case.
+        minds = await look()
+        left = open(minds, { pick("ChatGPT (Codex)", $0); type("Keep the test", "Note about this video", $0); pick("Add Another Account…", $0) })
+        expect(left == EditOptions(mind: .claude, model: opus.model, effort: .max, note: "Keep the test", errand: .add, former: .init(mind: .codex, effort: .max)), "one more: \(String(describing: left))")
+        options = open(minds, after: left, remark: "Nobody was signed in.", { seen = [$0.informativeText]; press("Edit", $0) })
+        expect(options == EditOptions(mind: .claude, model: opus.model, effort: .max, note: "Keep the test") && seen[0].hasPrefix("Nobody was signed in.\n\n"), "and back: \(String(describing: options)) \(seen)")
+        // Only one that was added in here can be signed out in here.
+        EditJudge.account = .init(folder: second)
+        _ = open(minds, { seen = titles($0); press("Cancel", $0) })
+        expect(!seen.contains("Sign Out of This Account…"), "one that was made by hand: \(seen)")
+        let added = Toolkit.support.appendingPathComponent("Claude accounts/1").path
+        try? files.createDirectory(atPath: added, withIntermediateDirectories: true)
+        UserDefaults.standard.set([added], forKey: "edit.accounts")
+        EditJudge.account = .init(folder: added)
+        minds = await look()
+        left = open(minds, { pick("Sign Out of This Account…", $0) })
+        expect(left?.errand == .leave && left?.mind == .claude, "and one that was added: \(String(describing: left))")
+        await EditJudge.leave(.init(folder: added))
+
+        // Another computer. Its name is asked for in a window of its own, and it is looked for while no window is there.
+        minds = await look()
+        options = open(minds, { pick("Use Another Computer…", $0) }, { press("Cancel", $0) }, { press("Edit", $0) })
+        expect(options?.agent == opus && EditJudge.computer == nil, "changed their mind: \(String(describing: options))")
+        left = open(minds, { type("Keep the test", "Note about this video", $0); pick("Use Another Computer…", $0) }, { ($0.accessoryView as? NSTextField)?.stringValue = " my studio "; press("Connect", $0) },
+                    { seen = [$0.informativeText, ($0.accessoryView as? NSTextField)?.stringValue ?? ""]; ($0.accessoryView as? NSTextField)?.stringValue = "me@studio"; press("Connect", $0) })
+        expect(left == EditOptions(mind: .claude, model: opus.model, effort: .max, note: "Keep the test", errand: .look, former: opus) && EditJudge.computer == "me@studio" && EditJudge.account == .own, "its name: \(String(describing: left)) \(EditJudge.computer ?? "none")")
+        expect(seen[0].hasPrefix("Type the name without spaces") && seen[1] == "my studio", "a name it cannot have: \(seen)")
+        for (who, folder) in [("first@example.com", there.path + "/own"), ("third@example.com", there.path + "/.claude-third")] {
+            try? files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            for (name, text) in [("status", status(who, "pro")), (".claude.json", "{}")] { try? text.write(toFile: folder + "/" + name, atomically: true, encoding: .utf8) }
+        }
+        script(there.appendingPathComponent(".local/bin/claude"), "[ \"$1\" = --version ] && echo '2.1.340 (Claude Code)' || cat \"${CLAUDE_CONFIG_DIR:-$HOME/own}/status\"")
+        let ssh = script(desk.appendingPathComponent("ssh"), "for command in \"$@\"; do :; done; exec env -i HOME='\(there.path)' PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c \"$command\"")
+        minds = await look(["sshTool": ssh.path], isWanted: true)
+        let third = "third@example.com, Pro, on studio"
+        // Its Claude Code is too old for the model of the last time. It takes its own then, and nobody offers to update it from here.
+        options = open(minds, after: left, { seen = titles($0); pick(third, $0) }, { seen += [menu($0)?.titleOfSelectedItem ?? "", decides($0), words($0), find(NSButton.self, in: $0.accessoryView).map(\.title).joined(separator: "|")]; press("Edit", $0) })
+        expect(seen.prefix(9) == ["first@example.com, Max 20x, on this Mac", "second@example.com, Max 5x, on this Mac", "-", "first@example.com, Pro, on studio", third, "-", "Add Another Account…", "Change the Other Computer…", third], "both computers: \(seen.prefix(9))")
+        expect(seen[9] == "Claude (default model)" && seen[10].contains("through Claude Code on studio. Sound and picture stay here.") && seen[10].contains("Claude Code on studio is too old for Claude Opus 5.6.") && !seen[11].contains("Update"), "who sees what: \(seen.dropFirst(9))")
+        expect(options?.agent == .init(mind: .claude, effort: .max) && EditJudge.account == .init(computer: "me@studio", folder: there.path + "/.claude-third"), "the one there: \(String(describing: options)) \(EditJudge.account)")
+        // It is away. Somebody else stands in, and it says why, and it can be tried again. Nobody else's account is taken without a word.
+        EditOptions(mind: .claude, model: opus.model, effort: .max).remember(.tech)
+        script(ssh, "echo 'ssh: connect to host studio port 22: Operation timed out' >&2; exit 255")
+        minds = await look(["sshTool": ssh.path])
+        left = open(minds, { seen = titles($0) + [menu($0)?.titleOfSelectedItem ?? "", decides($0), words($0)]; press("Try studio Again…", $0) })
+        expect(minds == [.codex, .own] && Array(seen.prefix(8)) == ["first@example.com, Max 20x, on this Mac", "second@example.com, Max 5x, on this Mac", "-", "The one on studio, which is away", "Try studio Again…", "-", "Add Another Account…", "Change the Other Computer…"] && seen[8] == "The one on studio, which is away" && seen[9] == "ChatGPT (Codex)" && seen[10].contains("studio could not be reached. Is it on"), "it is away: \(seen)")
+        expect(left == EditOptions(mind: .claude, model: opus.model, effort: .max, errand: .look, former: .init(mind: .codex)), "once more: \(String(describing: left))")
+        left = open(minds, { pick("Try studio Again…", $0) })
+        expect(left?.errand == .look && left?.mind == .claude, "from the menu: \(String(describing: left))")
+        options = open(minds, { pick("first@example.com, Max 20x, on this Mac", $0) }, { press("Edit", $0) })
+        expect(options?.agent == opus && EditJudge.account == .own, "back to this Mac: \(String(describing: options))")
+        // And it is given up again.
+        options = open(minds, { pick("Change the Other Computer…", $0) }, { seen = [($0.accessoryView as? NSTextField)?.stringValue ?? ""]; press("Stop Using It", $0) }, { seen += titles($0); press("Edit", $0) })
+        expect(seen == ["me@studio", "first@example.com, Max 20x", "second@example.com, Max 5x", "-", "Add Another Account…", "Use Another Computer…"] && EditJudge.computer == nil && options?.agent == opus, "without it: \(seen) \(String(describing: options))")
+        // Whoever stood in has been set to think less meanwhile. That holds for the one it is again, and somebody chosen by hand stays.
+        for (who, wanted) in [("", EditJudge.Agent(mind: .claude, model: opus.model, effort: .low)), ("This Mac only", EditJudge.Agent(mind: .own))] {
+            EditOptions(mind: .claude, model: opus.model, effort: .max).remember(.tech)
+            EditJudge.computer = "me@studio"
+            options = open(minds, { if who.isEmpty { pick("Low", $0) } else { pick(who, $0) }; pick("Change the Other Computer…", $0) }, { press("Stop Using It", $0) }, { press("Edit", $0) })
+            expect(options?.agent == wanted, "given up, with \(who.isEmpty ? "a stand-in" : who): \(String(describing: options))")
+        }
+
+        // No Claude Code on this Mac at all. Then there is nothing about accounts in the window, but for one entry that leads to another computer.
+        use(claude: nil, codex: codex())
+        UserDefaults.standard.setVolatileDomain(UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain).filter { $0.key != "claudeTool" }, forName: UserDefaults.argumentDomain)
+        minds = await EditJudge.ready(within: 40)
+        if EditJudge.tools(.claude).isEmpty {
+            EditOptions(mind: .codex).remember(.tech)
+            left = open(minds, { seen = [menu($0) == nil ? "no menu" : "a menu"]; pick("Claude on Another Computer…", $0) }, { ($0.accessoryView as? NSTextField)?.stringValue = "studio"; press("Connect", $0) })
+            expect(minds == [.codex, .own] && seen == ["no menu"] && left == EditOptions(mind: .claude, errand: .look, former: .init(mind: .codex)) && EditJudge.computer == "studio", "none here: \(minds) \(seen) \(String(describing: left))")
+            EditJudge.computer = nil
+            options = open(minds, { pick("Claude on Another Computer…", $0) }, { press("Cancel", $0) }, { seen = [decides($0)]; press("Edit", $0) })
+            expect(seen == ["ChatGPT (Codex)"] && options?.agent == .init(mind: .codex), "and nothing came of it: \(seen)")
+        }
+        forget()
+        use(claude: claude(), codex: codex())
+        for place in [second, there.path] { try? files.removeItem(atPath: place) }
     }
 
     // MARK: The report

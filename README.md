@@ -53,14 +53,14 @@ macOS starts the helper when you choose one of its commands. It stays running fo
 | --- | --- |
 | The helper app | `/Applications/FCP Toolkit.app` (or `~/Applications`) |
 | The caption title | `~/Movies/Motion Templates.localized/Titles.localized/Outline Captions/SF Outline` |
-| The speech model, the records Undo uses, your rules for edits, the tone for bleeps, and an update while it waits | `~/Library/Application Support/FCP Toolkit` |
+| The speech model, the records Undo uses, your rules for edits, the tone for bleeps, Claude accounts you added, and an update while it waits | `~/Library/Application Support/FCP Toolkit` |
 | Reports of each balance | `~/Movies/Audio Balance Reports` |
 | Reports and project files of each edit | `~/Movies/AI Edits` |
 | What was heard in raw footage, for a month | `~/Library/Caches/FCP Toolkit` |
 | The picks of each edit with your changes, for a month | `~/Library/Application Support/FCP Toolkit/reviews` |
 | A log of how long each caption took, with the clip's name and the words of a single caption | `~/Library/Logs/FCP Toolkit.log` |
 
-To uninstall, quit Final Cut, remove the helper app and take **FCP Toolkit** out of the Accessibility list. Keep the **SF Outline** title if projects use it. Keep your edit projects, reports and Application Support folders unless you are sure you no longer need them. Projects with bleeps can still depend on the original path to `Bleep.wav`. That includes the **FCP Audio Master** link or folder left by an upgrade.
+To uninstall, sign out of Claude accounts you added (in the window of Editing Assistant), quit Final Cut, remove the helper app and take **FCP Toolkit** out of the Accessibility list. Keep the **SF Outline** title if projects use it. Keep your edit projects, reports and Application Support folders unless you are sure you no longer need them. Projects with bleeps can still depend on the original path to `Bleep.wav`. That includes the **FCP Audio Master** link or folder left by an upgrade.
 
 ## Cut raw footage
 
@@ -131,6 +131,17 @@ You would rather have the project straight away? Take the check mark off **Show 
 **The model and the effort** are yours to choose, and are remembered for each type of video. “Default model” is the one the tool takes by itself. The effort is how long it may think, and **High, as it is set, is enough**: over 44 minutes of footage Claude Opus 5.6 took 37 seconds at High, 76 at Extra High and eight and a half minutes at Max, and picked nearly the same lines each time. Max also uses more of your plan. Caption proofreading is capped at High unless the model and effort match your [AI review](#optional-ai-review) choice. The report says who decided, with which model. That can be another one than you chose: when the safeguards of a model flag something that was said, Claude Code and Codex can go on with another one by themselves. The last message says so too.
 
 The oldest that are asked are Claude Code 2.1.101 and Codex 0.145.0. The question counts against your own plan with that service, or costs money when you are signed in with an API key (with Claude up to two dollars for a long shoot at High, and several times that at Max): one question for each edit, with a transcript as long as the footage is, and a second one when there are captions to read over. Codex is asked without your `config.toml`, so a provider set up there is not used. Without either, a tech video can still be cut, with rules learned from finished videos instead of an understanding of what is said: they choose no teaser, read no note, and leave more to fix by hand. A vlog needs one of the two.
+
+### Several Claude accounts
+
+The window names the Claude account that is asked, and its plan. It begins with the one Claude Code on this Mac is signed in to, and most people never need another.
+
+- **One more on this Mac:** choose **Claude account → Add Another Account…**, switch to that account in your browser and approve it there. The window comes back with it chosen. Every account that is added has a sign-in of its own, and Claude Code in Terminal stays as it was. **Sign Out of This Account…** takes it away again. Accounts you keep in folders such as `~/.claude-work` are in the menu too.
+- **Those of another computer:** choose **Claude account → Use Another Computer…** and type how SSH reaches it, such as `me@studio`: a name in your network, in Tailscale or in your own SSH settings. Its accounts are in the same menu then. The Claude Code there gets what Claude would get in any case, the text of what was said, the names of the clips and your note. Sound and picture stay on this Mac, the sign-ins stay over there, and nothing is left behind. (Without Claude Code on this Mac, the way there is **Claude on Another Computer…** at the end of the menu **Decided by**, in the window for a tech video.)
+
+The other computer can be a Mac (turn on **Remote Login** in System Settings → General → Sharing) or run Linux. It has to let this Mac in with an SSH key, without a password. A Mac also keeps its Keychain closed to SSH, and Claude Code has its sign-in in there: connect to that Mac with `ssh` once, start `claude` and sign in. Coming from SSH, Claude Code [keeps the sign-in in a file](https://code.claude.com/docs/en/authentication#credential-management), and that one can be read the next time too.
+
+The account you choose is asked for every edit and every AI review of captions, until you choose another one. Nothing goes over to another account by itself, not even when a plan is used up: the message says so, and what was listened to is kept for the next try. ChatGPT is always the one account Codex is signed in to.
 
 ### How good is it
 
@@ -255,7 +266,7 @@ If the chosen font is later removed from the Mac, new captions get SF Pro Displa
 
 ### Optional AI review
 
-In **Customize Captions… → AI review**, choose **GPT-6.3 Astra · Ultra** with Codex or **Claude Opus 5.6 · Max** with Claude Code, then click **Save**. Your signed-in account needs access to the chosen model and effort. Codex must list Ultra for that model. Each review can take several minutes and counts toward your plan or API bill. Choose **Off — this Mac only** to stop sending text.
+In **Customize Captions… → AI review**, choose **GPT-6.3 Astra · Ultra** with Codex or **Claude Opus 5.6 · Max** with Claude Code, then click **Save**. Your signed-in account needs access to the chosen model and effort. Codex must list Ultra for that model. Each review can take several minutes and counts toward your plan or API bill. With Claude it is the [account](#several-claude-accounts) chosen in the last edit. Choose **Off — this Mac only** to stop sending text.
 
 When you press **⇧⌘J**, the provider gets the words and relative times of the selected clip, including a second transcription when available. Even a misheard line can contain sensitive information. File and project names are left out. The reviewer can correct wording within the existing titles. It cannot listen to the sound, separate overlapping voices or add a missed line. Check names, numbers and jokes in the Text inspector.
 
@@ -344,6 +355,8 @@ It prints the version, whether the Accessibility permission is on, the caption f
 - **“Edit Vlog … needs Claude Code or Codex.”** The message says what is missing: neither is on the Mac, or the one that is there does not start, is too old, or came with an app in which nobody is signed in. Where a sign-in or an update from here helps, the window that comes after the question has a button for it. A tech video can be cut without.
 - **“Claude Code is still not signed in.”** Nobody approved the page in the browser. It waits for ten minutes. Choose **Sign in to Claude…** once more, or somebody else to decide. Choosing the command twice while it waits stops it.
 - **“Claude Code is still being updated.”** The connection is slow, and the update goes on by itself. Choose somebody else for this one, or the command again in a few minutes. Quitting Final Cut does not stop it.
+- **“… could not be reached”, “… does not let this Mac in”, “… keeps Claude’s sign-in closed to SSH.”** This is about the other computer whose [Claude account](#several-claude-accounts) you chose. It has to be awake, with Tailscale running on both if you use that. In your own network macOS asks once whether FCP Toolkit may look for devices there: the answer is in System Settings → Privacy & Security → Local Network. It needs this Mac's SSH key, which `ssh-copy-id me@studio` gives it. And on a Mac somebody has to sign in to Claude Code once through SSH. **Try … Again…** in the window looks once more, and any other account can be chosen meanwhile.
+- **“… has another SSH key than the last time.”** That computer was set up anew, or it is not the one it was. If you know why, `ssh-keygen -R studio` lets the helper learn the new key.
 - **“Claude Code switched from … to … for this one.”** Something that was said in the footage was flagged by the safeguards of the model you chose, and Claude Code had another one decide. The cut is as good as that model is. Look it over, or choose the command again.
 - **“macOS stopped handing out sound.”** This happens now and then on macOS 27.2, in any command that listens to your clips. Nothing was changed. Choose the command again: the helper has started anew by then.
 - **“The Mac's screen is locked.”** Final Cut cannot be reached while the screen is locked. Unlock it and choose the command again.
