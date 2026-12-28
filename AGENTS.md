@@ -29,7 +29,7 @@
 <!-- now -->
 **Written 2026-12-27 20:49 EST.**
 
-**Nobody is at work. 3.6.0 is build 32 now and waits for the owner's yes (2026-12-27, 20:52): first to be installed, then to be published.** Nothing was installed or published.
+**Nobody is at work. 3.6.0 is build 32 now and waits for the owner's yes (2026-12-27, 20:50): first to be installed, then to be published.** Nothing was installed or published.
 
 - **New in it: several Claude accounts in Editing Assistant.** The owner's words: "Do we have support for multiple user accounts inside of the ai editor?" and "Allow it to use the ones via Tailscale or local. Local by default for most people, Tailscale ssh for my specific use case." The window has a row "Claude account": this Mac's own by default, more on this Mac, and those of another computer, asked there through SSH. The person chooses, and nothing changes over by itself. Commit 38effa0 on `toolkit-name-2`. How it works and what was learned: "Several Claude accounts" under "AI edit" in that branch's `AGENTS.md`.
 - **Checked:** all 21 groups on that commit, with five faults put in on purpose and found. The signed app, both archives file by file against the commit, the installer, the signed update with its rollback, and the signature rules of 3.3.0 to 3.5.2. The new code between two real Macs over Tailscale with invented lines: three accounts listed in half a second, an answer in four seconds. The real window with its menu open on the building Mac.
