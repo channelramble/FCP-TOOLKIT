@@ -27,13 +27,13 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-27 20:35 EST.**
+**Written 2026-12-27 20:43 EST.**
 
-**An agent is at work on `toolkit-name-2` (2026-12-27, since 19:35): several Claude accounts in the Editing Assistant.** The owner's words: "Do we have support for multiple user accounts inside of the ai editor?" and "Allow it to use the ones via Tailscale or local. Local by default for most people, Tailscale ssh for my specific use case."
+**An agent is at work on `toolkit-name-2` (2026-12-27, since 19:35): several Claude accounts in the Editing Assistant, 3.6.0 build 32.** The owner's words: "Do we have support for multiple user accounts inside of the ai editor?" and "Allow it to use the ones via Tailscale or local. Local by default for most people, Tailscale ssh for my specific use case."
 
 - **What it becomes:** a menu "Claude account" in the window. This Mac's own account stays the default. Further ones on this Mac get a folder of their own (`CLAUDE_CONFIG_DIR`), and another computer's accounts are asked through SSH (over Tailscale or a local network), where the sign-ins stay. The person chooses. The helper never changes the account by itself.
 - **Measured for it:** Claude Code keeps every folder's sign-in in the Keychain under a name made from the folder's path, so such a folder must never move. An ordinary SSH session on a Mac sees no Keychain ("User interaction is not allowed"), and Claude Code says there that nobody is signed in. A service of the person's own, started inside the session that is logged in, does see it. Tailscale's own SSH server is not in its Mac apps.
-- **State at 20:40:** code and checks are written (`Helper/Sources/EditAccounts.swift`, a row in `EditDialog.swift`, errands in `EditJudge.swift` and `EditWorkflow.swift`; checks in `tests/EditJudgeTests.swift` and a new part `accounts` in `tests/EditFlowTests.swift`). All of them pass, and the new code was tried between two real Macs over Tailscale with invented lines: three accounts listed in half a second, an answer in four seconds. Next: README, `AGENTS.md` of the branch, all 21 groups, commit, build 32.
+- **State at 20:58:** committed and pushed as 38effa0 on `toolkit-name-2` (build 32). All 21 groups passed before the last small changes, and the two groups concerned since. How it works and what was learned: "Several Claude accounts" under "AI edit" in that branch's `AGENTS.md`. The signed app is being built. After it: packages, installer, signed update, all 21 groups once more, and a look at the window from the signed app.
 - **Goes into 3.6.0 (then build 32).** Until then build 31 below is the finished one.
 
 **Before that: the live test of 3.6.0 is done, and build 31 waits for the owner's yes: first to be installed, then to be published.** They had asked for the test: "go for it, test in final cut pro." Nothing was installed or published.
