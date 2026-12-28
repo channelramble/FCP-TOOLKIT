@@ -4,7 +4,7 @@ import AppKit
 /// keyboard, how wide the timeline is drawn, and which menu commands it takes then. The whole runs (tests/RunTests.swift) bring a driver
 /// of their own, so until 3.5.2 nothing here ever zoomed, and a balance ended at "Final Cut would not run “Zoom In”". No window, no
 /// clipboard and no permission is needed. tests/run.zsh puts it together.
-enum Board { static let general = NSPasteboard(name: NSPasteboard.Name("fcp-audio-master-driver-\(ProcessInfo.processInfo.processIdentifier)")) }
+enum Board { static let general = NSPasteboard(name: NSPasteboard.Name("fcp-toolkit-driver-\(ProcessInfo.processInfo.processIdentifier)")) }
 
 /// Final Cut Pro as the driver sees it.
 final class Editor {
@@ -30,8 +30,24 @@ final class Editor {
     var width: Double { max(view, scale * Double(frames)) }
     var browserSteps = 0, chosen = [String]()
 
+    /// What is in the timeline, and which of it is selected. What is scrolled out of sight is selected all the same, but not told.
+    struct Thing { let name: String; let isTitle: Bool }
+    var things = (0..<4).flatMap { [Thing(name: "Clip \($0)", isTitle: false), Thing(name: "Title \($0)", isTitle: true)] }
+    var selected = Set<Int>(), outOfSight = Set<Int>()
+    /// Whether an empty selection that is set from outside takes. Once it did not, and a whole timeline stayed selected.
+    var clears = true, restores = true, refusesDeselect = false, browserSelections = 0
+    var copied = [String]()
+    /// Something is selected in the browser as well. Whether Deselect All means that or the timeline depends on the keyboard.
+    var browserSelected = false
+    /// Final Cut's window is on another desktop. macOS names no windows then, but what is held of one still answers.
+    var elsewhere = false
+    /// How many questions for the selection stay without an answer. How often an editor clicks clip 4 while everything is selected.
+    var silent = 0, clicks = 0
+    var selections: Int { chosen.filter { $0 == "Select All" }.count }
+
     func takes(_ path: [String]) -> Bool {
         guard dialog == nil, !dimmed.contains(path.last!) else { return false }
+        if path.last == "Deselect All" { return keyboard == .browser ? browserSelected : !selected.isEmpty }
         return !["Zoom In", "Zoom Out"].contains(path.last!) || keyboard == .timeline || browserZooms
     }
 
@@ -42,6 +58,19 @@ final class Editor {
         case "Zoom In", "Zoom Out":
             let up = path.last! == "Zoom In"
             if keyboard == .timeline { scale *= up ? Self.step : 1 / Self.step } else { browserSteps += up ? 1 : -1 }
+        case "Deselect All":
+            if keyboard == .browser { browserSelected = false } else if !refusesDeselect { selected = [] }
+        case "Select All":
+            if keyboard == .browser { browserSelections += 1; return }
+            // Seen in Final Cut 12 on 2026-12-25: while titles are selected, and nothing else, it means all titles.
+            let titles = Set(things.indices.filter { things[$0].isTitle })
+            selected = !selected.isEmpty && selected.isSubset(of: titles) ? titles : Set(things.indices)
+            if clicks > 0 { clicks -= 1; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.selected = [4] } }
+        case "Copy":
+            guard !selected.isEmpty else { break }
+            copied = selected.sorted().map { things[$0].name }
+            Board.general.clearContents()
+            Board.general.setData(Data(copied.joined(separator: "\n").utf8) + Data(count: 1_100), forType: NSPasteboard.PasteboardType(finalCutClipboardType))
         default: break
         }
     }
@@ -54,12 +83,12 @@ final class Editor {
 
 /// Takes the place of the system's type, as in the caption checks.
 final class AXUIElement {
-    enum What: Equatable { case application, window, name, scroller, bar, area, menuBar, menu([String]), item([String]), dialog }
+    enum What: Equatable { case application, window, name, scroller, bar, area, menuBar, menu([String]), item([String]), dialog, thing(Int) }
     let what: What
     init(_ what: What) { self.what = what }
     private var editor: Editor { Editor.now }
 
-    static let menus: [([String], [String])] = [([], ["Edit", "View"]), (["Edit"], ["Undo", "Snapshot Project", "Deselect All"]), (["View"], ["Zoom In", "Zoom Out"])]
+    static let menus: [([String], [String])] = [([], ["Edit", "View"]), (["Edit"], ["Undo", "Snapshot Project", "Copy", "Select All", "Deselect All"]), (["View"], ["Zoom In", "Zoom Out"])]
 
     var role: String {
         switch what {
@@ -72,6 +101,7 @@ final class AXUIElement {
         case .menuBar: return "AXMenuBar"
         case .menu: return "AXMenu"
         case .item: return "AXMenuItem"
+        case .thing: return "AXLayoutItem"
         }
     }
     var children: [AXUIElement] {
@@ -99,10 +129,11 @@ final class AXUIElement {
     func attribute(_ name: String) -> CFTypeRef? {
         func size(_ width: Double) -> CFTypeRef? { var size = CGSize(width: width, height: 100); return AXValueCreate(.cgSize, &size) }
         switch (what, name) {
-        case (.application, "AXWindows"): return ([AXUIElement(.window)] + (editor.dialog == nil ? [] : [AXUIElement(.dialog)])) as CFArray
+        case (.application, "AXWindows"): return editor.elsewhere ? [AXUIElement]() as CFArray : ([AXUIElement(.window)] + (editor.dialog == nil ? [] : [AXUIElement(.dialog)])) as CFArray
         case (.scroller, "AXSize"): return size(editor.view)
         case (.area, "AXSize"): return size(editor.width)
-        case (.area, "AXSelectedChildren"): return [AXUIElement]() as CFArray
+        case (.area, "AXSelectedChildren") where editor.silent > 0: editor.silent -= 1; return nil
+        case (.area, "AXSelectedChildren"): return editor.selected.subtracting(editor.outOfSight).sorted().map { AXUIElement(.thing($0)) } as CFArray
         case (.bar, "AXValue"): return editor.scroll as CFNumber
         case (.item(let path), "AXEnabled"): return editor.takes(path) as CFBoolean
         default: return nil
@@ -119,6 +150,9 @@ final class AXUIElement {
     func set(_ name: String, _ value: CFTypeRef) -> Bool {
         if what == .area, name == "AXFocused" { editor.offerKeyboard() }
         if what == .bar, let value = value as? NSNumber { editor.scroll = value.doubleValue }
+        if what == .area, name == "AXSelectedChildren", let elements = value as? [AXUIElement], (elements.isEmpty ? editor.clears : editor.restores) {
+            editor.selected = Set(elements.compactMap { if case .thing(let place) = $0.what { return place } else { return nil } })
+        }
         return true
     }
     func press() -> Bool {
@@ -245,6 +279,94 @@ func CGSessionCopyCurrentDictionary() -> CFDictionary? { nil }
             let said = await outcome { try await driver.zoom(toPointsPerFrame: 2) }
             await driver.restoreView()
             expect(said.hasPrefix("The open project changed") && editor.scale == scale, "another project: “\(said)”, \(editor.scale) points a frame instead of \(scale)")
+        }
+
+        // A copy of the whole timeline holds everything in it, whatever was selected before, and that is selected again afterwards.
+        do {
+            let everything = Editor().things.map(\.name)
+            for (name, before, change) in [("nothing", [], { _ in }), ("one title", [1], { _ in }), ("every title", [1, 3, 5, 7], { _ in }), ("a clip", [2], { _ in }), ("a clip and a title", [2, 3], { _ in }),
+                                           ("one title, and an empty selection does not take", [1], { $0.clears = false }), ("nothing, and an empty selection does not take", [], { $0.clears = false }),
+                                           ("one title that is scrolled out of sight", [1], { $0.outOfSight = [0, 1] }),
+                                           ("one title out of sight, and an empty selection does not take", [1], { $0.outOfSight = [0, 1]; $0.clears = false })] as [(String, Set<Int>, (Editor) -> Void)] {
+                let (editor, _, fcp) = try scene { $0.selected = before; change($0) }
+                let said = await outcome { _ = try await MixDriver.copyTimeline(fcp) }
+                expect(said.isEmpty && editor.copied == everything, "a copy with \(name) selected: “\(said)”, \(editor.copied)")
+                expect(editor.selected == before.subtracting(editor.outOfSight), "what is selected after a copy with \(name) selected: \(editor.selected)")
+            }
+            let (busy, _, editorWindow) = try scene { $0.keyboard = .browser; $0.handover = 0.08; $0.ignored = 1 }
+            let read = await outcome { _ = try await MixDriver.copyTimeline(editorWindow) }
+            expect(read.isEmpty && busy.browserSelections == 0 && busy.copied == everything, "Select All must wait for the timeline keyboard")
+            let (stale, _, staleWindow) = try scene { $0.selected = [1]; $0.restores = false }
+            _ = try await MixDriver.copyTimeline(staleWindow)
+            expect(stale.copied == everything && stale.selected.isEmpty, "a stale title must not leave the whole timeline selected")
+            let (stuck, _, stuckWindow) = try scene { $0.selected = [1]; $0.clears = false; $0.refusesDeselect = true }
+            let refused = await outcome { _ = try await MixDriver.copyTimeline(stuckWindow) }
+            expect(refused.contains("clear") && stuck.copied.isEmpty && !stuck.chosen.contains("Select All") && stuck.selected == [1], "a refused clear must stop before Select All")
+            /// Something happens a moment after Select All.
+            func meanwhile(_ before: Set<Int> = [1], after milliseconds: UInt64 = 350, _ change: @escaping (Editor) -> Void = { _ in }, then: @escaping (Editor) -> Void) async throws -> (Editor, String) {
+                let (e, _, window) = try scene { $0.selected = before; change($0) }
+                let run = Task { @MainActor in await outcome { _ = try await MixDriver.copyTimeline(window) } }
+                for _ in 0..<150 where e.selections == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+                try await Task.sleep(nanoseconds: milliseconds * 1_000_000)
+                then(e)
+                return (e, await run.value)
+            }
+            let (left, reason) = try await meanwhile { $0.project = "Another project"; $0.selected = [4] }
+            expect(reason.contains("project changed") && left.copied.isEmpty, "a copy while the editor goes to another project: “\(reason)”")
+            expect(left.selected == [4], "do not apply an old selection to a different project: \(left.selected)")
+            // Final Cut's window goes to another desktop, as with a swipe. The run ends, but the whole timeline must not stay selected.
+            let ways: [(Set<Int>, (Editor) -> Void)] = [([], { _ in }), ([1], { _ in }), ([], { $0.clears = false }), ([1], { $0.clears = false }), ([1], { $0.restores = false })]
+            for (before, change) in ways {
+                for delay in [50, 400] as [UInt64] {
+                    let (e, said) = try await meanwhile(before, after: delay, change) { $0.elsewhere = true }
+                    expect(said.contains("another desktop") && e.copied.isEmpty, "a copy while the window goes to another desktop: “\(said)”")
+                    expect(e.selected == (e.restores ? before : []), "what stays selected when the window has gone after \(delay) ms: \(e.selected.count) of \(e.things.count)")
+                }
+            }
+            // A scroll, a question that stays without an answer and a single click are no reason to end a run.
+            for (name, then) in [("the editor scrolls", { $0.outOfSight = [0, 1, 2, 3, 4] }), ("one question is not answered", { $0.silent = 1 }), ("the editor clicks a clip", { $0.selected = [4] })] as [(String, (Editor) -> Void)] {
+                let (e, said) = try await meanwhile(then: then)
+                expect(said.isEmpty && e.copied == everything && e.selections == 2, "a copy while \(name): “\(said)”, \(e.copied.count) of \(everything.count) copied, everything selected \(e.selections) times")
+                expect(e.selected == [1], "what is selected after a copy while \(name): \(e.selected)")
+            }
+            // Nor is a timeline that scrolls all the time, as it does while it plays. An editor who goes on clicking is one.
+            for (name, clicks) in [("the timeline plays", 0), ("the editor goes on clicking", 9)] {
+                let (e, _, window) = try scene { $0.selected = [2]; $0.clicks = clicks }
+                let playing = Task { @MainActor in while clicks == 0, !Task.isCancelled { e.outOfSight = e.outOfSight == [0, 1] ? [0, 1, 3] : [0, 1]; try? await Task.sleep(nanoseconds: 300_000_000) } }
+                let said = await outcome { _ = try await MixDriver.copyTimeline(window) }
+                playing.cancel()
+                expect(clicks == 0 ? said.isEmpty && e.copied == everything : said.contains("selection changed") && e.copied.isEmpty && e.selections == 4, "a copy while \(name): “\(said)”, \(e.copied.count) copied")
+                expect(e.selected == [2], "what is selected after a copy while \(name): \(e.selected)")
+            }
+            // The browser keeps what is selected there, also when it had the keyboard and is slow to give it up.
+            for before in [[], [1]] as [Set<Int>] {
+                let (e, _, window) = try scene { $0.selected = before; $0.keyboard = .browser; $0.browserSelected = true; $0.handover = 0.2 }
+                let said = await outcome { _ = try await MixDriver.copyTimeline(window) }
+                expect(said.isEmpty && e.copied == everything && e.browserSelected, "a copy with a selection in the browser too: “\(said)”, \(e.copied.count) copied, the browser's \(e.browserSelected ? "stayed" : "is gone")")
+            }
+            // A window in the way is named, whatever is selected.
+            for before in [[], [1]] as [Set<Int>] {
+                let (e, _, window) = try scene { $0.selected = before; $0.clears = false; $0.dialog = "Media Import" }
+                let said = await outcome { _ = try await MixDriver.copyTimeline(window) }
+                expect(said.contains("“Media Import”") && e.copied.isEmpty && e.selected == before, "a copy with a window in the way: “\(said)”")
+            }
+            // Stopped halfway: nothing of the timeline stays selected that was not before.
+            for before in [[], [1]] as [Set<Int>] {
+                let (editor, _, fcp) = try scene { $0.selected = before; $0.clears = false }
+                let run = Task { @MainActor in await outcome { _ = try await MixDriver.copyTimeline(fcp) } }
+                for _ in 0..<150 where !editor.chosen.contains("Select All") { try await Task.sleep(nanoseconds: 10_000_000) }
+                run.cancel()
+                let said = await run.value
+                expect(said == "stopped" && editor.copied.isEmpty && editor.selected == before, "a copy stopped after Select All: “\(said)”, \(editor.selected) selected, copied \(editor.copied)")
+            }
+        }
+        print("copy of the whole timeline: checked")
+
+        // Both editions of Final Cut can be open. The one in front counts, and while a window of the helper has the keyboard, the one that was.
+        for (name, apps, before, wanted) in [("none", [], 7, nil), ("one, and it was never in front", [(7, false)], nil, 0), ("the second is in front", [(7, false), (9, true)], 7, 1), ("the first is in front", [(7, true), (9, false)], 9, 0),
+                                             ("neither, and it was the second", [(7, false), (9, false)], 9, 1), ("neither, and it was one that has quit", [(7, false), (9, false)], 3, 0)] as [(String, [(pid_t, Bool)], pid_t?, Int?)] {
+            let place = FinalCut.choice(among: apps.map { (process: $0.0, isActive: $0.1) }, before: before)
+            expect(place == wanted, "\(name): \(String(describing: place))")
         }
 
         Board.general.releaseGlobally()

@@ -38,14 +38,14 @@ enum SecondOpinion {
     static var state: String {
         guard let tool else { return "Whisper: not in this build." }
         let ours = tool.path.hasPrefix(Bundle.main.bundleURL.path)
-        guard let model else { return "Whisper: built in, but its speech model is not here. Run Install.command again to fetch it." }
+        guard let model else { return "Whisper: built in, but its speech model is not here. Run Install.command of the latest release to fetch it: https://github.com/channelramble/FCP-TOOLKIT/releases/latest" }
         if UserDefaults.standard.object(forKey: "whisper") != nil, !UserDefaults.standard.bool(forKey: "whisper") { return "Whisper: switched off (the whisper setting)." }
         return "Whisper: ready (\(ours ? "built in" : tool.path), \(model.lastPathComponent))."
     }
 
     /// The folder the helper looks for models in.
     static var models: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FCP Audio Master/models", isDirectory: true)
+        Toolkit.support.appendingPathComponent("models", isDirectory: true)
     }
 
     /// The model to use: the `whisperModel` setting, else the best of what is in the models folder. The quantized
@@ -206,7 +206,7 @@ enum SecondOpinion {
     /// Runs the tool on a 16 kHz sound file and returns the words it heard. Throws when the tool fails or takes too long.
     static func hear(_ sound: URL, language: String, within seconds: Double = 40) async throws -> [String] {
         guard let tool, let model else { throw CaptionError("Whisper is not installed.") }
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("fcp-audio-master-\(UUID().uuidString)")
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("fcp-toolkit-\(UUID().uuidString)")
         let output = base.appendingPathExtension("json")
         defer { try? FileManager.default.removeItem(at: output) }
         let process = Process()
@@ -214,7 +214,7 @@ enum SecondOpinion {
         process.arguments = ["-m", model.path, "-f", sound.path, "-l", code(for: language), "-np", "-nt", "-oj", "-of", base.path]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        nonisolated(unsafe) let running = process
+        let running = process
         let status: Int32 = try await withCheckedThrowingContinuation { continuation in
             running.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
             do { try running.run() } catch { running.terminationHandler = nil; continuation.resume(throwing: error); return }
@@ -264,8 +264,8 @@ enum SecondOpinion {
     /// 3.4.2 each had a time of its own. On a long clip or a slow Mac they added up to more than the caption had, and it was
     /// given up on with Apple's words long ready. A long clip is heard in pieces (`pieces`), and one that Whisper does not get
     /// to in time, or fails on, keeps Apple's words.
-    static func words(beside heard: [SpokenWord], media: URL, from start: Double, to end: Double, language: String, until deadline: Date = Date().addingTimeInterval(110)) async -> [SpokenWord]? {
-        guard available, hears(language), needed(heard), end > start else { return nil }
+    static func words(beside heard: [SpokenWord], media: URL, from start: Double, to end: Double, language: String, until deadline: Date = Date().addingTimeInterval(110), alternate: Bool = false) async -> [SpokenWord]? {
+        guard available, hears(language), alternate || needed(heard), end > start else { return nil }
         var words = [SpokenWord](), used = false
         for piece in pieces(heard, from: start, to: end) {
             // The cuts lie in pauses, so a word is on one side or the other. Words timed a little outside the clip count too.
@@ -318,10 +318,13 @@ struct CaptionLimit {
 
     init(began: Date = Date()) { self.began = began }
 
-    private var full: Double { 45 + clip * 0.15 }
+    // The provider has its own deadline. The watchdog remains a backstop while it runs. A repeated
+    // shortcut during that wait must not start another billed request.
+    var reviewWait = 0.0
+    private var full: Double { 45 + clip * 0.15 + reviewWait }
     /// For so many seconds a second press only says that the caption is being made. Later it starts over, because a caption
     /// that old is probably stuck. A long clip's is not: until 3.4.2 a press after 8 seconds threw away all it had heard.
-    var patience: Double { 8 + clip * 0.15 }
+    var patience: Double { reviewWait > 0 ? full : 8 + clip * 0.15 }
     /// When the caption is given up on. Nil while Apple's speech model is being fetched: no limit runs then.
     var ends: Date? { paused == nil ? began.addingTimeInterval(full) : nil }
     /// When Whisper must have answered (`SecondOpinion.words`): early enough to paste what Apple heard. A long clip has
@@ -474,7 +477,7 @@ final class WhisperServer: @unchecked Sendable {
     /// in the manner the words should be written down in: Whisper goes on in the style of what it believes came before.
     func hear(_ sound: URL, within seconds: Double = 40, prompt: String? = nil) async throws -> [String] {
         guard let address else { throw CaptionError("Whisper is not running.") }
-        let boundary = "fcp-audio-master-\(UUID().uuidString)"
+        let boundary = "fcp-toolkit-\(UUID().uuidString)"
         var body = Data()
         func field(_ name: String, _ value: String) {
             body += Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8)

@@ -61,10 +61,11 @@ enum EditDress {
     /// The editor's own bleep, or a tone that is made once and kept.
     static func tone(in library: URL, defaults: UserDefaults = .standard, folder: URL? = nil) -> EditProject.Tone? {
         for file in defaults.string(forKey: "bleepSound").map({ files($0, sounds, in: library) }) ?? [] { if let tone = tone(at: file) { return tone } }
-        let folder = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FCP Audio Master", isDirectory: true)
+        let folder = folder ?? Toolkit.support
         let file = folder.appendingPathComponent("Bleep.wav")
-        // Made anew when it is there and cannot be played.
+        // Repair our own damaged file, but never replace a link to a disconnected drive.
         if let tone = tone(at: file) { return tone }
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil else { return nil }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         guard (try? beep().write(to: file, options: .atomic)) != nil else { return nil }
         return tone(at: file)

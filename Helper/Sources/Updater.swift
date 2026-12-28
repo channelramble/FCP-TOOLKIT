@@ -14,10 +14,14 @@ import Security
 /// the download is run before that check, and no script from it is run at all. A build that is signed ad hoc, as one
 /// made without a certificate is, can therefore never be updated or be an update. The request to GitHub carries
 /// nothing about the user or their Mac.
+///
+/// Until 3.5.2 the helper was called FCP Audio Master, and what is installed looks for an update by that name: in the archive, the app and
+/// the program. So every release has a second archive with the same app under the former name (Tools/make-release.zsh). An app that came that
+/// way stands under the former name in Applications, and gives itself its new one when it quits (`settle`).
 enum Updater {
     static let feed = "https://api.github.com/repos/channelramble/FCP-TOOLKIT/releases/latest"
-    static let identifier = "com.channelramble.sf-outline-captions.quotes"
-    static let appName = "FCP Audio Master.app"
+    static let identifier = Toolkit.identifier
+    static let appName = "\(Toolkit.name).app", formerAppName = "\(Toolkit.formerName).app"
 
     struct Release: Equatable {
         var version: String
@@ -51,6 +55,18 @@ enum Updater {
         return false
     }
 
+    /// Match the installer's ordering when clearing a leftover app under the former name.
+    /// A reissued build may have the same marketing version. Preserve it if the order is unknown.
+    static func supersedes(_ version: String, build: String?, former: String, build old: String?) -> Bool {
+        func valid(_ value: String) -> Bool {
+            value.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { $0.allSatisfy(\.isNumber) && Int($0) != nil }
+        }
+        guard valid(version), valid(former) else { return false }
+        if isNewer(version, than: former) { return true }
+        guard !isNewer(former, than: version), let build, let old, valid(build), valid(old) else { return false }
+        return !isNewer(old, than: build)
+    }
+
     /// The release a feed describes: GitHub's answer for a repository's latest release. Drafts and pre-releases are
     /// not updates. The archive is the release's ZIP, over https, and nothing else will do. `lenient` also lets an archive
     /// be a file on this Mac: only for a feed that was set by hand for a test (`updateFeed`), never for GitHub's.
@@ -60,7 +76,7 @@ enum Updater {
               object["draft"] as? Bool != true, object["prerelease"] as? Bool != true,
               let assets = object["assets"] as? [[String: Any]] else { return nil }
         for asset in assets {
-            guard let name = asset["name"] as? String, name.hasPrefix("FCP-Audio-Master-"), name.hasSuffix(".zip"),
+            guard let name = asset["name"] as? String, name.hasPrefix("FCP-Toolkit-"), name.hasSuffix(".zip"),
                   let address = asset["browser_download_url"] as? String, let url = URL(string: address),
                   url.scheme == "https" || (lenient && (url.isFileURL || url.host == "127.0.0.1")) else { continue }
             var digest = asset["digest"] as? String
@@ -85,7 +101,7 @@ enum Updater {
         let running = Bundle.main.bundleURL
         guard running.path.contains("/AppTranslocation/") else { return running }
         return choice(among: FileManager.default.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask])
-            .map { $0.appendingPathComponent(appName) }.filter(isRunningBuild))
+            .flatMap { [$0.appendingPathComponent(appName), $0.appendingPathComponent(formerAppName)] }.filter(isRunningBuild))
     }
 
     /// Two accounts of one Mac can each have installed the same build. The copy this account may change is its own.
@@ -168,12 +184,12 @@ enum Updater {
     // MARK: Where things are kept
 
     static var folder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FCP Audio Master/update", isDirectory: true)
+        Toolkit.support.appendingPathComponent("update", isDirectory: true)
     }
 
     /// The name an update waits under. Not ".app": an app lying about with the helper's identifier and Services
     /// commands could be found by the system and listed, or started, beside the real one.
-    static let waitingName = "FCP Audio Master.waiting"
+    static let waitingName = "\(Toolkit.name).waiting"
 
     /// The update that is fetched and waiting, if there is one.
     static func staged() -> (version: String, app: URL)? {
@@ -233,7 +249,7 @@ enum Updater {
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 600
         // Nothing of the user's: not even the languages their Mac is set to, which the system would add.
-        configuration.httpAdditionalHeaders = ["User-Agent": "FCP-Audio-Master-Updater", "Accept": "application/vnd.github+json", "Accept-Language": "en"]
+        configuration.httpAdditionalHeaders = ["User-Agent": "FCP-Toolkit-Updater", "Accept": "application/vnd.github+json", "Accept-Language": "en"]
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         return URLSession(configuration: configuration)
@@ -310,7 +326,7 @@ enum Updater {
         guard listing.status == 0, safe(listing: listing.output) else { return .failed("what was fetched is not laid out as a release is") }
         let unpacked = work.appendingPathComponent("unpacked", isDirectory: true)
         guard run("/usr/bin/ditto", ["-x", "-k", archive.path, unpacked.path], seconds: 120).status == 0 else { return .failed("the release could not be unpacked") }
-        // The app is where the release keeps it: <folder>/Helper/FCP Audio Master.app. And really there: not somewhere
+        // The app is where the release keeps it: <folder>/Helper/FCP Toolkit.app. And really there: not somewhere
         // else that a link points to.
         let tops = (try? FileManager.default.contentsOfDirectory(at: unpacked, includingPropertiesForKeys: nil)) ?? []
         guard let app = tops.map({ $0.appendingPathComponent("Helper").appendingPathComponent(appName) }).first(where: { FileManager.default.fileExists(atPath: $0.path) }),
@@ -320,8 +336,8 @@ enum Updater {
         if let fault = fault(in: app, version: release.version, wanted: wanted) { return .failed("version \(release.version) was not used: \(fault)") }
         // Signed as this helper is: now it may be run. It must start and say which version it is, or putting it in
         // place would leave a helper that does not work, with no way to update again.
-        let said = run(app.appendingPathComponent("Contents/MacOS/FCPAudioMaster").path, ["--check"], seconds: 20)
-        guard said.status == 0, said.output.contains("FCP Audio Master \(release.version).") else { return .failed("version \(release.version) did not start") }
+        let said = run(app.appendingPathComponent("Contents/MacOS/FCPToolkit").path, ["--check"], seconds: 20)
+        guard said.status == 0, said.output.contains("\(Toolkit.name) \(release.version).") else { return .failed("version \(release.version) did not start") }
         let home = folder.appendingPathComponent("ready", isDirectory: true).appendingPathComponent(release.version, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -347,30 +363,10 @@ enum Updater {
         let was = current
         guard let wanted = requirement() else { return nil }
         guard let target = installed else { return nil }
-        let beside = target.deletingLastPathComponent().appendingPathComponent(".FCP Audio Master.update-\(waiting.version)")
-        try? FileManager.default.removeItem(at: beside)
-        defer { try? FileManager.default.removeItem(at: beside) }
-        do { try FileManager.default.moveItem(at: waiting.app, to: beside) } catch {
-            CaptionLog.note("update: version \(waiting.version) could not be brought beside the helper: \(error.localizedDescription)")
-            clear()
-            return nil
-        }
-        if let fault = fault(in: beside, version: waiting.version, over: was, wanted: wanted) {
-            CaptionLog.note("update: version \(waiting.version) was not used: \(fault)")
-            clear()
-            return nil
-        }
-        guard renamex_np(beside.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-            CaptionLog.note("update: the helper and version \(waiting.version) could not change places (\(String(cString: strerror(errno)))). The helper is as it was.")
-            clear()
-            return nil
-        }
-        // `beside` now holds the helper that was installed.
-        if let fault = fault(in: target, version: waiting.version, over: was, wanted: wanted) {
-            let back = renamex_np(beside.path, target.path, UInt32(RENAME_SWAP)) == 0
-            CaptionLog.note("update: version \(waiting.version) failed its check in place (\(fault)). \(back ? "The helper is as it was." : "It could not be changed back.")")
-            // If it could not be changed back, the old helper stays where it is, beside the app, for a person to find.
-            if !back { _ = try? FileManager.default.moveItem(at: beside, to: target.deletingLastPathComponent().appendingPathComponent("FCP Audio Master (previous).app")) }
+        if let error = replace(target, with: waiting.app, version: waiting.version, checking: {
+            fault(in: $0, version: waiting.version, over: was, wanted: wanted)
+        }) {
+            CaptionLog.note("update: \(error)")
             clear()
             return nil
         }
@@ -378,11 +374,94 @@ enum Updater {
         UserDefaults.standard.set(waiting.version, forKey: "updatedTo")
         CaptionLog.note("update: now version \(waiting.version), was \(was)")
         // Final Cut's Services menu is told about the new one. Not on the caller's thread: it can take a while.
-        DispatchQueue.global(qos: .utility).async {
-            let register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-            _ = run(register, ["-f", target.path], seconds: 20)
-            _ = run("/System/Library/CoreServices/pbs", ["-update"], seconds: 20)
-        }
+        DispatchQueue.global(qos: .utility).async { tell(of: target, seconds: 20) }
         return waiting.version
+    }
+
+    /// Install a staged copy only over this running build. The installer or another account may already have
+    /// replaced it since this helper last checked. The same validation runs both before and after the swap.
+    static func replace(_ target: URL, with waiting: URL, version: String, checking fault: (URL) -> String?) -> String? {
+        let files = FileManager.default, folder = target.deletingLastPathComponent()
+        let beside = folder.appendingPathComponent(".\(Toolkit.name).update-\(version)-\(UUID().uuidString)")
+        do { try files.moveItem(at: waiting, to: beside) } catch {
+            return "version \(version) could not be brought beside the helper: \(error.localizedDescription)"
+        }
+        // Keep the folders open across validation. A manual install can replace either path while
+        // a signature or version is being checked. Never roll back over that other installation.
+        func stillThere(_ descriptor: Int32, _ url: URL) -> Bool {
+            var held = stat(), found = stat()
+            return fstat(descriptor, &held) == 0 && lstat(url.path, &found) == 0 &&
+                held.st_dev == found.st_dev && held.st_ino == found.st_ino
+        }
+        let flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+        let candidate = open(beside.path, flags), original = open(target.path, flags)
+        var cleanup = candidate
+        defer {
+            if cleanup >= 0, stillThere(cleanup, beside) { try? files.removeItem(at: beside) }
+            if candidate >= 0 { close(candidate) }
+            if original >= 0 { close(original) }
+        }
+        guard candidate >= 0, original >= 0 else { return "could not open both helpers for the update" }
+        if let error = fault(beside) { return "version \(version) was not used: \(error)" }
+        guard isRunningBuild(target), stillThere(original, target), stillThere(candidate, beside) else {
+            return "a helper changed while the update was being checked, so it was left alone"
+        }
+        guard renamex_np(beside.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+            return "the helper and version \(version) could not change places (\(String(cString: strerror(errno)))). The helper is as it was."
+        }
+        // Only delete the previous build on success. After a failed swap back, keep it recoverable.
+        cleanup = -1
+        let failure = fault(target)
+        guard stillThere(original, beside) else {
+            return "another install changed the previous helper during the swap. Check \(beside.lastPathComponent)."
+        }
+        let message: String
+        if stillThere(candidate, target) {
+            guard let failure else { cleanup = original; return nil }
+            message = "version \(version) failed its check in place (\(failure))."
+            if renamex_np(beside.path, target.path, UInt32(RENAME_SWAP)) == 0 {
+                cleanup = candidate
+                return "\(message) The helper is as it was."
+            }
+        } else {
+            message = "the installed helper changed during the update and was left alone."
+        }
+        let backup = folder.appendingPathComponent("\(Toolkit.name) (previous).app")
+        let saved = (try? files.moveItem(at: beside, to: backup)) == nil ? beside : backup
+        return "\(message) The previous helper is at \(saved.lastPathComponent)."
+    }
+
+    /// Gives an app that came as an update of FCP Audio Master its new name, and removes a copy under the former name beside one that has it
+    /// already. Call it as the very last thing before the helper quits, when no update went in and nothing runs: the program loses the place
+    /// it was started from. Whether Final Cut is open makes no difference. macOS finds the app by its identifier, and the next command is
+    /// served from the new place.
+    ///
+    /// Two copies in one folder come about when somebody runs the installer of an older version again, or when macOS did not let the
+    /// installer throw the old one away. macOS then always starts the one with the shorter name, which is this one, also when it is the older
+    /// one. So the other would stay for ever.
+    static func settle() {
+        let here = Bundle.main.bundleURL, folder = here.deletingLastPathComponent()
+        let own = folder.appendingPathComponent(appName), former = folder.appendingPathComponent(formerAppName)
+        // An installer or an update can have put another app here meanwhile. That one is not this one's to rename.
+        guard reason == nil, isRunningBuild(here), let wanted = requirement() else { return }
+        if here.lastPathComponent == formerAppName {
+            // Not when there is something of the new name already.
+            guard renamex_np(former.path, own.path, UInt32(RENAME_EXCL)) == 0 else { return }
+            CaptionLog.note("“\(formerAppName)” is “\(appName)” from now on")
+            tell(of: own, seconds: 5)
+        } else if here.lastPathComponent == appName, signed(former, as: wanted),
+                  let info = NSDictionary(contentsOf: former.appendingPathComponent("Contents/Info.plist")),
+                  let version = info["CFBundleShortVersionString"] as? String,
+                  supersedes(current, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+                             former: version, build: info["CFBundleVersion"] as? String),
+                  (try? FileManager.default.removeItem(at: former)) != nil {
+            CaptionLog.note("removed “\(formerAppName)” \(version) beside this one")
+        }
+    }
+
+    /// Tells macOS where the app with the Services commands is.
+    private static func tell(of app: URL, seconds: Double) {
+        _ = run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", app.path], seconds: seconds)
+        _ = run("/System/Library/CoreServices/pbs", ["-update"], seconds: seconds)
     }
 }

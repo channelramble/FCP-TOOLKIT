@@ -4,7 +4,7 @@ import AppKit
 /// titles land, what it leaves selected and on the clipboard, and what happens when the editor goes on working meanwhile. What the
 /// stand-in does was seen in Final Cut 13.0.1 and is written down in AGENTS.md. Nothing touches the Mac's own clipboard, and nothing
 /// is heard: the words are given. tests/run.zsh puts it together.
-enum Board { static let general = NSPasteboard(name: NSPasteboard.Name("fcp-audio-master-captions-\(ProcessInfo.processInfo.processIdentifier)")) }
+enum Board { static let general = NSPasteboard(name: NSPasteboard.Name("fcp-toolkit-captions-\(ProcessInfo.processInfo.processIdentifier)")) }
 
 enum Kind { case picture, sound, title }
 
@@ -14,6 +14,8 @@ final class Thing {
     weak var parent: Thing?
     /// Whether Final Cut lets another app select it, and whether it is wide enough to have a timecode.
     var isDrawn = true, hasTimecode = true
+    /// Whether the timeline names it among what is in it. What is selected is named all the same.
+    var isListed = true
     /// How long Final Cut takes to put a copy of it on the clipboard.
     var copyTakes = 0.05
     init(_ label: String, _ start: Double, _ length: Double, _ kind: Kind, _ data: Data = Data(), on parent: Thing? = nil) {
@@ -32,6 +34,9 @@ final class World {
     var settles = 0.0, pasted = Date.distantPast
     /// Where a paste goes instead of the playhead, as when Final Cut follows the pointer.
     var strays: Int?
+    var afterRange: (() -> Void)?, afterPaste: (() -> Void)?, afterSelect: (() -> Void)?
+    var timelineFocused = true, deleteEnabled = true
+    var undoTitle = "Undo Paste"
     var deleted = [Thing](), copied = [String]()
     /// On one clip the titles come before the sounds.
     var order: [Thing] {
@@ -66,12 +71,17 @@ final class AXUIElement {
     }
     var children: [AXUIElement] {
         switch what {
-        case .area: return world.order.indices.map { AXUIElement(.item($0)) }
+        case .area: return world.order.indices.filter { world.order[$0].isListed }.map { AXUIElement(.item($0)) }
         case .item(let slot): return [AXUIElement(.edge(slot, true)), AXUIElement(.edge(slot, false))]
         default: return []
         }
     }
-    func attribute(_ name: String) -> CFTypeRef? { if case .bar = what { return world.scroll as CFNumber }; return nil }
+    func attribute(_ name: String) -> CFTypeRef? {
+        if case .menu(let path) = what, name == "AXEnabled" { return (path.last != "Delete" || world.deleteEnabled) as CFBoolean }
+        if case .area = what, name == "AXFocused" { return world.timelineFocused as CFBoolean }
+        if case .bar = what { return world.scroll as CFNumber }
+        return nil
+    }
     func set(_ name: String, _ value: CFTypeRef) -> Bool {
         if case .bar = what, let value = value as? NSNumber { world.scroll = value.doubleValue }
         return true
@@ -83,6 +93,8 @@ struct FinalCut {
     let process = NSRunningApplication.current, area = AXUIElement(.area), projectName: String
     init() throws { projectName = World.now.project }
 
+    var undoTitle: String { World.now.undoTitle }
+    var blockingWindow: String? { nil }
     var bar: AXUIElement? { AXUIElement(.bar) }
     var selected: [AXUIElement] {
         let world = World.now
@@ -91,6 +103,7 @@ struct FinalCut {
     /// Final Cut says true for something past the edge of the view as well, and selects nothing.
     func select(_ elements: [AXUIElement]) -> Bool {
         World.now.selection = elements.compactMap(\.thing).filter(\.isDrawn)
+        if World.now.pasted != .distantPast { World.now.afterSelect?() }
         return true
     }
     func captions() -> [TimelineItem] { items { $0.hasPrefix("Title: ") && $0.hasSuffix("SF Outline") }.map(TimelineItem.init) }
@@ -114,7 +127,9 @@ struct FinalCut {
                 Board.general.clearContents()
                 Board.general.setData(thing.data, forType: type)
             }
-        case "Range Start": if let thing = world.selection.first { world.playhead = Int((thing.start + 0.001).rounded(.down)) }
+        case "Range Start":
+            if let thing = world.selection.first { world.playhead = Int((thing.start + 0.001).rounded(.down)) }
+            world.afterRange?()
         case "Skimming": world.skimming.toggle()
         case "Delete":
             world.deleted += world.selection
@@ -129,6 +144,7 @@ struct FinalCut {
             }
             world.selection = []
             world.pasted = Date()
+            world.afterPaste?()
         default: break
         }
     }
@@ -159,11 +175,27 @@ enum Transcriber {
 }
 @MainActor enum SpeechModel { static let notice = "", fault = "" }
 enum SecondOpinion {
-    static let available = false
-    static func hears(_ language: String) -> Bool { false }
+    nonisolated(unsafe) static var available = false
+    static func hears(_ language: String) -> Bool { true }
     static func needed(_ words: [SpokenWord]) -> Bool { false }
-    static func words(beside: [SpokenWord], media: URL, from: Double, to: Double, language: String, until: Date) async -> [SpokenWord]? { nil }
+    static func words(beside: [SpokenWord], media: URL, from: Double, to: Double, language: String, until: Date, alternate: Bool = false) async -> [SpokenWord]? {
+        alternate ? [SpokenWord(text: "Hallway.", start: 0.5, end: 1.2)] : nil
+    }
 }
+extension CaptionReviewer {
+    @MainActor static var passes = 0
+    @MainActor static var alternatives = [CaptionTitle]()
+    @MainActor static var fail = false
+    @MainActor static var meanwhile: () -> Void = {}
+    @MainActor func review(_ titles: [CaptionTitle], alternate: [CaptionTitle], frame: Double, within seconds: Double) async throws -> [Int: String] {
+        Self.passes += 1
+        Self.alternatives = alternate
+        Self.meanwhile()
+        if Self.fail { throw CaptionError("No quota.") }
+        return [0: "Hello, there!", 1: "This is the second time.", 3: "An invented line"]
+    }
+}
+
 enum CaptionFonts { static func installed(_ name: String) -> Bool { true } }
 
 @main @MainActor struct CaptionRunTests {
@@ -218,6 +250,12 @@ enum CaptionFonts { static func installed(_ name: String) -> Bool { true } }
 
     static func main() async {
         guard NSHomeDirectory().hasPrefix("/tmp") || NSHomeDirectory().hasPrefix("/private/tmp") else { print("Set HOME and CFFIXED_USER_HOME to a folder in /tmp first."); exit(2) }
+        // macOS can share a preference domain between concurrent test executables even with
+        // separate home folders. Override only this process's review choice, including Off.
+        func chooseReview(_ reviewer: CaptionReviewer) {
+            UserDefaults.standard.setVolatileDomain(["captionReviewer": reviewer.rawValue], forName: UserDefaults.argumentDomain)
+        }
+        chooseReview(.off)
         try! Data([0, 1, 2]).write(to: file)
         // The words of the scene, on the sound that begins at frame 96, and on the clip.
         let onVoice = ["\"Hello there.\" 108+25", "\"This is the second line.\" 144+44"], onClip = ["\"Hello there.\" 12+25", "\"This is the second line.\" 48+44"]
@@ -235,6 +273,73 @@ enum CaptionFonts { static func installed(_ name: String) -> Bool { true } }
             world.selection = [clip]
             let said = await run()
             expect(said == "Added 2 captions" && new(world) == onClip && world.copied == ["AV-Clip: Talk"], "the clip itself: \(said) \(new(world)) \(world.copied)")
+        }
+
+        do {
+            expect(CaptionReviewer.saved == .off && CaptionReviewer.passes == 0, "review stays off while disabled")
+            defer {
+                chooseReview(.off)
+                CaptionReviewer.meanwhile = {}
+                SecondOpinion.available = false
+            }
+            chooseReview(.chatGPT)
+            SecondOpinion.available = true
+            let (world, clip, _) = scene()
+            world.selection = [clip]
+            var workflow = CaptionWorkflow(), waits = [CaptionLimit]()
+            workflow.limited = { waits.append($0) }
+            let said = try? await workflow.run()
+            expect(said?.contains(CaptionReviewer.chatGPT.title) == true && new(world) == ["\"Hello, there!\" 12+25", "\"This is the second time.\" 48+44"], "only the wording changes: \(String(describing: said)) \(new(world))")
+            expect(CaptionReviewer.alternatives.map(\.text) == ["\"Hallway.\""], "the other recognizer's words, too")
+            expect(waits.contains { $0.patience > 180 && $0.ends != nil }, "a second press waits for the review")
+            expect(board == "what the editor had copied", "clipboard restored")
+            world.selection = [clip]
+            let again = await run()
+            expect(again.contains("already has captions") && world.titles.count == 2, "a duplicate after review is stopped: \(again)")
+            let (fallback, _, _) = scene()
+            CaptionReviewer.fail = true
+            let failed = await run()
+            CaptionReviewer.fail = false
+            expect(failed.contains("local captions used") && new(fallback) == onVoice, "a failed review leaves local words: \(failed)")
+            let (trimmed, item, _) = scene(film: film24)
+            trimmed.selection = [item]
+            CaptionReviewer.meanwhile = { item.length = 60 }
+            let after = await run()
+            expect(new(trimmed) == ["\"Hello, there!\" 12+25", "\"This is the\" 48+12"], "a review cannot put words back after a trim: \(after) \(new(trimmed))")
+            let (changed, _, _) = scene()
+            CaptionReviewer.meanwhile = { changed.project = "Other" }
+            let moved = await run()
+            expect(moved.contains("timeline changed") && new(changed).isEmpty, "a review cannot paste into another project")
+            // A review can take minutes. Someone can put a title in or switch off the provider in the meantime.
+            for line in ["\"Hello there.\"", "\"Hello, there!\""] {
+                let (other, picture, _) = scene()
+                other.selection = [picture]
+                CaptionReviewer.meanwhile = { title(line, 12, on: picture, in: other) }
+                let refused = await run()
+                expect(refused.contains("already has captions") && other.titles.count == 1 && other.deleted.isEmpty && other.pasted == .distantPast, "new captions during a review are protected: \(refused)")
+            }
+            CaptionReviewer.meanwhile = {}
+            for change in [CaptionReviewer.off, .claude] {
+                chooseReview(.chatGPT)
+                let (local, _, _) = scene()
+                let sent = CaptionReviewer.passes
+                Transcriber.meanwhile = { chooseReview(change) }
+                let result = await run()
+                expect(CaptionReviewer.passes == sent && new(local) == onVoice, "changed consent before sending keeps text here: \(result)")
+            }
+            chooseReview(.off)
+            let (startedLocal, _, _) = scene()
+            var pending = CaptionWorkflow()
+            pending.limited = { _ in chooseReview(.chatGPT) }
+            let previous = CaptionReviewer.passes
+            _ = try? await pending.run()
+            expect(CaptionReviewer.saved == .chatGPT && CaptionReviewer.passes == previous && new(startedLocal) == onVoice, "opting in after the shortcut leaves this caption local")
+            let (privateRun, _, _) = scene()
+            CaptionReviewer.meanwhile = {}
+            let passes = CaptionReviewer.passes
+            workflow.rehearsal = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("rehearsal")
+            let rehearsal = try? await workflow.run()
+            expect(rehearsal?.contains("Rehearsed") == true && passes == CaptionReviewer.passes && new(privateRun).isEmpty, "a rehearsal never calls the provider")
         }
 
         // Captions there already. One past the edge of the view cannot be selected, and one a few points wide has no timecode: then the next is
@@ -310,7 +415,7 @@ enum CaptionFonts { static func installed(_ name: String) -> Bool { true } }
             title("\"Hello there.\"", 1200, on: clip, in: world)
             world.settles = 30
             let said = await run()
-            expect(said == "Final Cut misplaced the captions for “vo1”. Press ⌘Z to remove them." && world.deleted.isEmpty && world.titles.count == 3, "no timecodes for good: \(said) deleted \(world.deleted.map(\.label))")
+            expect(said == "Could not check where the captions for “vo1” landed, so they were left there. If they are in the wrong place, press ⌘Z." && world.deleted.isEmpty && world.titles.count == 3, "no timecodes for good: \(said) deleted \(world.deleted.map(\.label))")
         }
         // A paste that goes elsewhere is taken back, and only that.
         do {
@@ -319,6 +424,95 @@ enum CaptionFonts { static func installed(_ name: String) -> Bool { true } }
             world.strays = 600
             let said = await run()
             expect(said == "Final Cut misplaced the captions for “vo1”, so they were removed. Try again." && world.deleted.map(\.start) == [612, 648] && world.titles.count == 1 && world.titles.first === old, "pasted elsewhere: \(said) deleted \(world.deleted.map { "\($0.label) \($0.start)" })")
+        }
+
+        // A switch during Go to Range Start, even to an identically laid out project.
+        do {
+            let (world, _, _) = scene()
+            world.afterRange = { [unowned world] in world.project = "Elsewhere" }
+            let said = await run()
+            expect(said.contains("timeline changed") && world.pasted == .distantPast && world.titles.isEmpty, "changed at the last moment: \(said)")
+        }
+        // A successful paste must not take the selection back from an editor who moved on.
+        do {
+            let (world, clip, _) = scene()
+            world.afterPaste = { [unowned world] in world.selection = [clip]; world.playhead = 720 }
+            let said = await run()
+            expect(said == "Added 2 captions" && world.selection.first === clip && world.playhead == 720, "selection after the paste: \(said)")
+        }
+        // Final Cut has the new titles selected after a paste. On a clip wider than the view some of them are not in the list of what the
+        // timeline shows. The clip is what the next command is for, so it is selected again, with the playhead at its beginning.
+        for away in 0...1 {
+            let (world, _, voice) = scene()
+            world.afterPaste = { [unowned world] in
+                world.selection = world.titles
+                world.titles[0].isListed = away == 0
+                world.playhead = 188
+            }
+            let said = await run()
+            expect(said == "Added 2 captions" && world.selection.map(\.label) == [voice.label] && world.playhead == 96, "\(away) of the new titles out of sight: \(said) \(world.selection.map(\.label)) \(world.playhead)")
+        }
+        // One of several is a click of the editor's, who wants to change that one.
+        do {
+            let (world, _, _) = scene()
+            world.afterPaste = { [unowned world] in world.selection = [world.titles[1]]; world.playhead = 150 }
+            let said = await run()
+            expect(said == "Added 2 captions" && world.selection.first === world.titles[1] && world.playhead == 150, "a new title clicked after the paste: \(said) \(world.selection.map(\.label)) \(world.playhead)")
+        }
+        // A click can change the selection while Final Cut is drawing the pasted titles. The
+        // same number of titles, even the same words at other times, is never enough to delete.
+        for same in [false, true] {
+            let (world, clip, _) = scene()
+            let older = [title(same ? "\"Hello there.\"" : "Old", 1000, 25, on: clip, in: world),
+                         title(same ? "\"This is the second line.\"" : "Older", 1036, 44, on: clip, in: world)]
+            world.strays = 600
+            world.afterSelect = { [unowned world] in
+                if world.selection.count == 2 { world.selection = older }
+            }
+            let said = await run()
+            expect(world.deleted.isEmpty && world.titles.count == 4 && !said.contains("were removed"), "the editor selected a different pair: \(said)")
+            expect(world.selection.first === older.first, "leave the editor's selection alone")
+        }
+        // A title with identical words, timing and length is indistinguishable from an old one at that spot.
+        do {
+            let (world, clip, _) = scene()
+            title("\"Hello there.\"", 612, 25, on: clip, in: world)
+            world.strays = 600
+            let said = await run()
+            expect(world.deleted.isEmpty && world.titles.count == 3 && !said.contains("were removed"), "old and new are indistinguishable: \(said)")
+        }
+        // A partial match, a different duration, a change to the inspector or a project switch.
+        for action in ["renamed", "trimmed", "styled", "switched", "inspector", "dimmed"] {
+            let (world, _, _) = scene()
+            world.strays = 600
+            world.afterPaste = { [unowned world] in
+                switch action {
+                case "renamed": world.titles[1].label = "Title: By hand - SF Outline"
+                case "trimmed": world.titles[1].length -= 3
+                case "styled": world.undoTitle = "Undo Change Text"
+                case "inspector": world.timelineFocused = false
+                case "dimmed": world.deleteEnabled = false
+                default: world.project = "Another timeline"
+                }
+            }
+            let said = await run()
+            expect(world.deleted.isEmpty && world.titles.count == 2 && !said.contains("were removed"), "changed after paste (\(action)): \(said)")
+        }
+        // A line break in a title is still the same spoken line.
+        do {
+            let (world, clip, _) = scene()
+            title("\"Hello\nthere.\"", 108, 25, on: clip, in: world)
+            let said = await run()
+            expect(said.contains("already has captions") && world.titles.count == 1 && world.pasted == .distantPast, "a wrapped title is already there: \(said)")
+        }
+        do {
+            let (world, _, _) = scene()
+            world.afterPaste = { [unowned world] in
+                world.titles[0].label = "Title: \"Hello\nthere.\" - SF Outline"
+                world.titles[1].label = "Title: \"This is the\r\nsecond line.\" - SF Outline"
+            }
+            let said = await run()
+            expect(said == "Added 2 captions" && world.deleted.isEmpty, "wrapped labels after the paste: \(said)")
         }
 
         // The editor goes on working while the clip is heard. First something that has nothing to do with it: a title elsewhere on the

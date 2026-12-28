@@ -10,7 +10,7 @@ import AVFoundation
 @main struct EditProjectTests {
     static var failures = 0
     /// Everything that is written goes in here.
-    static let room = FileManager.default.temporaryDirectory.appendingPathComponent("fcp-audio-master-cut-tests-\(UUID().uuidString)", isDirectory: true)
+    static let room = FileManager.default.temporaryDirectory.appendingPathComponent("fcp-toolkit-cut-tests-\(UUID().uuidString)", isDirectory: true)
     static let form: URL? = (ProcessInfo.processInfo.environment["FCPXML_DTD"].map { URL(fileURLWithPath: $0) } ?? EditLibrary.description(in: URL(fileURLWithPath: "/Applications/Final Cut Pro.app")))
         .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
 
@@ -400,6 +400,15 @@ import AVFoundation
         check(["0: 0-35", "0: 1470-1500"], said([("One", 0.04, 1), ("Two", 59, 60)]), keep(1, 2), "at the ends of the file")
         let half = shoot(frame, [file("A")], parts: [[EditStretch(start: 9.92, end: 12.2), EditStretch(start: 30, end: 40)]])
         check(["0: 248-305", "0: 750-835"], said([("One", 10, 12), ("Two", 30, 31)]), keep(1, 2), in: half, "at the ends of a part")
+
+        // A single phrase that crosses a cut still belongs to both parts of the selection.
+        let split = EditPlanner.pieces(half, phrases: said([("Long", 10, 31)]), decision: keep(), rhythm: slow, leaveCuts: true)
+        expect(told(split) == ["0: 248-305 off", "0: 750-778 off"] && split.map(\.phrases) == [[1], [1]], "one phrase crosses parts: \(split)")
+        // Overlapping or out-of-order recognition times must not lose a reject on either side of a kept piece.
+        let spanning = EditPlanner.pieces(one, phrases: said([("Long", 1, 9), ("Keep", 4, 5)]), decision: keep(2), rhythm: slow, leaveCuts: true)
+        expect(told(spanning) == ["0: 23-100 off", "0: 100-185", "0: 185-228 off"] && spanning.map(\.begins) == [[25], [100], [185]], "one reject in two gaps: \(spanning)")
+        let early = EditPlanner.pieces(one, phrases: said([("Late", 12, 13), ("Early", 1, 2), ("Keep", 4, 5)]), decision: keep(3), rhythm: slow, leaveCuts: true)
+        expect(told(early) == ["0: 23-53 off", "0: 100-185", "0: 298-328 off"] && early.map(\.phrases) == [[2], [3], [1]], "out of order: \(early)")
 
         // The same file twice, each time with its own lines, and in the order of the footage.
         let twice = shoot(frame, [file("A"), file("B"), file("A")], parts: [[EditStretch(start: 30, end: 40)], [EditStretch(start: 0, end: 60)], [EditStretch(start: 0, end: 20)]])
@@ -876,7 +885,7 @@ import AVFoundation
         check("none", "a link to nothing")
 
         // The tone that is made: ten seconds of 1,000 Hz, 6 dB under the loudest a file can hold.
-        let own = room.appendingPathComponent("Support/FCP Audio Master", isDirectory: true)
+        let own = room.appendingPathComponent("Support/FCP Toolkit", isDirectory: true)
         guard let tone = EditDress.tone(in: library, defaults: defaults, folder: own) else { return expect(false, "there is no tone") }
         expect(tone == .init(name: "Bleep", file: own.appendingPathComponent("Bleep.wav"), seconds: 10, channels: 1, rate: 48000, start: 0.25), "the tone: \(tone)")
         let sound = try AVAudioFile(forReading: tone.file), buffer = AVAudioPCMBuffer(pcmFormat: sound.processingFormat, frameCapacity: AVAudioFrameCount(sound.length))!
@@ -894,6 +903,16 @@ import AVFoundation
             try rest.write(to: tone.file)
             expect(EditDress.tone(in: library, defaults: defaults, folder: own) == tone, "a damaged one of \(rest.count) bytes is made again")
         }
+        // A tone linked to a disconnected drive is neither damaged nor ours to replace.
+        let away = own.appendingPathComponent("external.wav")
+        try files.moveItem(at: tone.file, to: away)
+        try files.createSymbolicLink(atPath: tone.file.path, withDestinationPath: "unplugged.wav")
+        expect(EditDress.tone(in: library, defaults: defaults, folder: own) == nil &&
+               (try? files.destinationOfSymbolicLink(atPath: tone.file.path)) == "unplugged.wav", "do not replace the editor's offline tone")
+        try files.moveItem(at: away, to: own.appendingPathComponent("unplugged.wav"))
+        expect(EditDress.tone(in: library, defaults: defaults, folder: own) == tone, "the linked tone is usable after reconnecting")
+        try files.removeItem(at: tone.file)
+        try files.moveItem(at: own.appendingPathComponent("unplugged.wav"), to: tone.file)
         // The editor's own, by name. One that is not there, or no sound, gives way to the made one.
         try EditDress.beep(seconds: 1, rate: 44100).write(to: media[0].appendingPathComponent("Censor Beep.wav"))
         try Data("no sound".utf8).write(to: media[0].appendingPathComponent("broken.wav"))
@@ -1445,6 +1464,8 @@ extension EditProjectTests {
             let phrases = phrases(shoot, &dice), decision = decision(phrases, &dice), rhythm = EditRhythm.of(dice.one(of: EditStyle.allCases)), leaveCuts = dice.chance(0.5)
             let opening = EditPlanner.opening(shoot, phrases: phrases, decision: decision, rhythm: rhythm)
             let pieces = EditPlanner.joined(opening, EditPlanner.pieces(shoot, phrases: phrases, decision: decision, rhythm: rhythm, leaveCuts: leaveCuts))
+            let other = EditPlanner.joined(opening, EditPlanner.pieces(shoot, phrases: phrases, decision: decision, rhythm: rhythm, leaveCuts: !leaveCuts))
+            if pieces.filter(\.isOn) != other.filter(\.isOn) { note(["keeping disabled clips changed the picks or their timing"]) }
             guard !pieces.isEmpty else { return }
             note(broken(pieces, shoot, phrases, decision, rhythm, leaveCuts: leaveCuts))
             // An edit of which nothing would be left makes no project.

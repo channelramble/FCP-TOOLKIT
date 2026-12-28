@@ -30,6 +30,36 @@ import Foundation
             if index > 0 { expect(long[index - 1].startFrame + long[index - 1].frames <= title.startFrame, "no overlap at \(index)") }
         }
 
+        // A quick reply holds in a real pause. In continuous speech a stretched word used to
+        // push the answer completely off the cut.
+        let quick = CaptionBuilder.titles(words: words([(1, 1.12, "No!")]), clipStart: 0, clipFrames: 180, frame: frame)
+        expect(quick == [CaptionTitle(text: "\"No!\"", startFrame: 60, frames: 54)], "a quick reply in silence: \(quick)")
+        let nearCut = CaptionBuilder.titles(words: words([(0, 2, "Where?"), (1.55, 2, "There.")]), clipStart: 0, clipFrames: 120, frame: frame)
+        expect(nearCut.map(\.text) == ["\"Where?\"", "\"There.\""] && nearCut[1].frames >= 24 && nearCut[1].startFrame + nearCut[1].frames == 120, "the reply survives: \(nearCut)")
+        let oneFrame = CaptionBuilder.titles(words: words([(0, 0.01, "Who?"), (0, 0.01, "You.")]), clipStart: 0, clipFrames: 1, frame: frame)
+        expect(oneFrame == [CaptionTitle(text: "\"Who?\" \"You.\"", startFrame: 0, frames: 1)], "a one-frame cut loses no words: \(oneFrame)")
+
+        // Tight exchanges, overlapping recognizer times and tails at the cut. A hard minimum
+        // would leave the last few titles seconds behind in a fast conversation.
+        for fps in [23.976, 25, 29.97, 50, 59.94, 60] {
+            for step in [0.15, 0.26, 0.5, 1.0] {
+                var talk = [SpokenWord]()
+                for i in 0..<20 {
+                    let time = Double(i) * step
+                    talk.append(SpokenWord(text: "Line\(i).", start: time, end: min(20 * step, time + 0.45)))
+                }
+                let frames = Int((20 * step * fps).rounded())
+                let titles = CaptionBuilder.titles(words: talk, clipStart: 0, clipFrames: frames, frame: 1/fps)
+                expect(titles.map(\.text) == talk.map { "\"\($0.text)\"" }, "all the answers at \(fps) and \(step)")
+                var free = 0
+                for (title, word) in zip(titles, talk) {
+                    expect(abs(Double(title.startFrame) / fps - word.start) <= 0.20, "a reply moved away from the words: \(title)")
+                    expect(title.startFrame >= free && title.frames > 0 && title.startFrame + title.frames <= frames, "inside cut and separate: \(title)")
+                    free = title.startFrame + title.frames
+                }
+            }
+        }
+
         // A long sentence is split near its middle, and silence starts a new caption.
         let sentence = words([(0.0, 0.2, "yeah,"), (0.2, 0.4, "hi,"), (0.4, 0.5, "I"), (0.5, 0.7, "just"), (0.7, 0.9, "want"), (0.9, 1.0, "to"),
                               (1.0, 1.2, "ring"), (1.2, 1.4, "this"), (1.4, 1.6, "up,"), (1.6, 2.0, "please."), (4.0, 4.3, "okay")])
@@ -175,6 +205,41 @@ import Foundation
                   let close = xml.range(of: "\"", range: key.upperBound..<end.lowerBound) else { return nil }
             return String(xml[key.upperBound..<close.lowerBound])
         }
+        // The chosen font, size and frame shape decide whether a line needs breaking. Only the
+        // text in the scene wraps. Final Cut uses the single-line display name to verify a paste.
+        let wide = "\"One more window, one more window.\""
+        let face = "Menlo-Bold"
+        let wrapped = CaptionLayout(font: face, size: 115, share: 1).wrapped(wide)
+        expect(wrapped == "\"One more window,\none more window.\"", "split at the clause: \(wrapped)")
+        expect(CaptionLayout(font: face, size: 60, share: 1).wrapped(wide) == wide, "a line that already fits")
+        // Measured in a finished video: the title holds a line of 2816 and breaks one of 2876. These two are 2794 and 2924 wide.
+        expect(CaptionLayout(font: face, size: 86, share: 1).wrapped(wide) == wide, "a line the title holds stays whole")
+        expect(CaptionLayout(font: face, size: 90, share: 1).wrapped(wide) == wrapped, "a line the title would break is broken at the clause")
+        let portrait = CaptionStyle.share(width: 1080, height: 1920)
+        expect(CaptionLayout(font: face, size: 60, share: portrait).wrapped(wide) == wrapped, "a narrower frame")
+        let branding = String(repeating: "W", count: 45)
+        expect(CaptionLayout(font: face, size: 100, share: 1).wrapped(branding) == branding, "no break inside a name")
+        let styledTitle = CaptionTitle(text: wide, startFrame: 5, frames: 65)
+        let balanced = try TitleArchive.clipboard(template: template, titles: [styledTitle], clipFrames: 90, format: format, templateFile: URL(fileURLWithPath: "/tmp/SF Outline.moti"), style: CaptionStyle(font: face, size: 115))
+        let rendered = scene(of: balanced).first ?? ""
+        expect(rendered.contains("<text>\(TitleArchive.xmlEscaped(wrapped))</text>"), "the scene contains a line break")
+        expect(rendered.contains("<scenenode name=\"\(TitleArchive.xmlEscaped(wide))\""), "the scene name has no break")
+        expect(rendered.contains("offset=\"0\" length=\"\(wrapped.utf16.count)\"/>"), "style covers both lines")
+        func gaps(_ scene: String) -> [String] {
+            scene.components(separatedBy: "name=\"Line Spacing\" id=\"404\"").dropFirst().map { attribute("<p" + $0, "<p", "value") ?? "none" }
+        }
+        expect(gaps(rendered).count == 2 && gaps(rendered) == gaps(scene(of: data).first ?? ""), "two lines stand as far apart as in the title itself: \(gaps(rendered))")
+        let parent = try BinaryPlist.read(balanced).dict ?? [:]
+        let placed = try KeyedArchive(data: parent["ffpasteboardobject"]?.data ?? Data())
+        expect(placed.objects.indices.contains { placed.string($0, "displayName") == wide + " - SF Outline" }, "the paste keeps its single-line title name")
+
+        // A variation selector is part of the preceding Character. XML still sees a bare ampersand or quote.
+        let decorated = "AT&\u{FE0F}T <\u{FE0F}3 >\u{FE0F} \"\u{FE0F}."
+        let escaped = TitleArchive.xmlEscaped(decorated)
+        let parsed = try? XMLDocument(xmlString: "<a name=\"\(escaped)\">\(escaped)</a>")
+        expect(parsed?.rootElement()?.attribute(forName: "name")?.stringValue == decorated && parsed?.rootElement()?.stringValue == decorated, "a decorated punctuation mark stays literal in both the scene name and the words")
+        expect(TitleArchive.xmlEscaped("a\u{0}\n\u{FFFF}") == "a\u{FFFD}\n\u{FFFD}", "invalid XML scalars keep their place in the style range")
+
         let standard = scene(of: data)
         let plain = standard.first ?? ""
         expect(plain.contains("<font>SFProDisplay-Bold</font>") && plain.contains("<defaultFont>SFProDisplay-Bold</defaultFont>"), "with nothing chosen the caption keeps the title's font")
@@ -229,6 +294,22 @@ import Foundation
         expect(CaptionBuilder.written("1st") == "first" && CaptionBuilder.written("3rd,") == "third," && CaptionBuilder.written("52") == "52", "ordinals are written out, other numbers stay")
         expect(CaptionBuilder.written("dog?") == "dawg?" && CaptionBuilder.written("Dog") == "Dawg" && CaptionBuilder.written("little") == "lil'" && CaptionBuilder.written("dogs") == "dogs", "the editor's spellings are used, whole words only")
         expect(CaptionBuilder.text([word("That's", 0, 1), word("the", 1, 2), word("1st", 2, 3), word("thing,", 3, 4), word("dog.", 4, 5)]) == "That's the first thing, dawg.", "a caption is written with them")
+        CaptionBuilder.spellings = ["appl": "Apple", "eyephone": "iPhone", "couldn't": "could not", "X-RAY": "X-ray", "5th": "5th", "f": "name"]
+        expect(CaptionBuilder.written("Eyephone?") == "iPhone?" && CaptionBuilder.written("“Eyephone,”") == "“iPhone,”", "mixed case brands keep their casing and punctuation")
+        expect(CaptionBuilder.written("APPL!") == "Apple!" && CaptionBuilder.written("Couldn’t") == "Could not" && CaptionBuilder.written("x-ray") == "X-ray", "case and keyboard apostrophes do not change the key")
+        expect(CaptionBuilder.written("5th.") == "5th." && CaptionBuilder.written("1st") == "first", "a custom spelling can override one ordinal")
+        expect(CaptionBuilder.written("f***") == "f***", "a spelling cannot change a masked word")
+        CaptionBuilder.spellings = ["pro": "Pro Max", "max": "Maxwell", "eyephone": "iPhone"]
+        let spokenLine = CaptionBuilder.text([word("My", 0, 1), word("pro", 1, 2), word("is", 2, 3), word("rode.", 3, 4)])
+        let original = CaptionTitle(text: CaptionBuilder.quoted(spokenLine), startFrame: 0, frames: 120)
+        let corrected = CaptionReviewer.applying([0: "My Pro Max, is red."], to: [original])
+        expect(corrected[0].text == "\"My Pro Max, is red.\"", "a fix does not expand an earlier spelling again: \(corrected)")
+        let added = CaptionReviewer.applying([0: "My Pro Max or Eyephone?"], to: [original])
+        expect(added[0].text == "\"My Pro Max or iPhone?\"", "a genuinely new word still gets its spelling: \(added)")
+        CaptionBuilder.spellings = ["iphone": "iPhone", "pro": "Pro Max"]
+        expect(CaptionBuilder.reviewed(["An", "iphone", "Pro", "Max,", "Pro?"], replacing: "An iPhone Pro Max.") == "An iPhone Pro Max, Pro Max?", "case-only preferences and an added occurrence after a phrase")
+        CaptionBuilder.spellings = ["THERE": "legacy", "there": "preferred", "other": "   "]
+        expect(CaptionBuilder.written("there") == "preferred" && CaptionBuilder.written("other") == "other", "a lowercase Terminal key takes priority and a blank cannot erase a word")
         CaptionBuilder.spellings = [:]
 
         // What Final Cut copies for a selected clip, read back: which file, where in it, how long.

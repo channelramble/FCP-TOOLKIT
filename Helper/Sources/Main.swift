@@ -26,7 +26,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
     private var captionBegan: Date?
     private var patience = CaptionLimit().patience
     private var watchdog: Timer?
-    /// True while the screen that asks for the levels is up.
+    /// True while a window that asks something is up.
     private var asking = false
     /// The levels for a voices balance started from the command line.
     private var levels = BalanceLevels()
@@ -52,6 +52,8 @@ final class CaptionService: NSObject, NSApplicationDelegate {
     private var editEnds = false
     /// Says how the last edit ended (`tell`), and until somebody has read it.
     private var telling: Task<Void, Never>?
+    /// Asks what kind of video it is. The checks put a stand-in for that window in here.
+    var askStyle: () -> EditStyle? = { EditStyleDialog.ask() }
     /// What an edit starts from. The checks put stand-ins for its window and for Final Cut in here.
     var newEdit: (EditStyle) -> AIEdit = { AIEdit(style: $0) }
     /// The window in which the picks of an edit are looked over. It is a program of its own (`ReviewApp`), and nothing waits for it:
@@ -60,23 +62,43 @@ final class CaptionService: NSObject, NSApplicationDelegate {
     private var review: (window: any ReviewHandle, style: EditStyle, place: URL, isAgain: Bool)?
     /// Opens that window. The checks put a stand-in in here.
     var newReview: (URL, @escaping @MainActor (ReviewRun.End) -> Void) -> (any ReviewHandle)? = { ReviewRun($0, ended: $1) }
+    /// Asks for the look of new captions. The checks put a stand-in in here as well.
+    var askCaptions: (CaptionStyle) -> CaptionStyle? = { CaptionStyleDialog.ask($0) }
     /// How long an edit may take to stop.
     var stopsWithin: TimeInterval = 20
     /// For runs from the command line that must not put a window on the screen, and for those that ask nothing and still show the picks.
     private var noWindow = false, showsPicks = false
     /// Something in this process does not come back, such as the system's sound reader when it stands still, and what comes after
     /// it would wait for it too. The helper goes as soon as it has nothing to do, and begins nothing more (`hasToWait`). The reader
-    /// tells by itself, whichever command it was that waited for it.
+    /// tells by itself, whichever command it was that waited for it. And so it is with a helper whose app is no longer where it was
+    /// started from, renamed or thrown away by somebody else: it does not find its own files any more, and the next one does.
     private var isStuck: Bool {
-        get { SoundReader.isStuck || leftBehind }
+        get { SoundReader.isStuck || leftBehind || !FileManager.default.fileExists(atPath: Bundle.main.bundlePath) }
         set { leftBehind = newValue }
     }
     private var leftBehind = false
     /// How long the helper stays running with nothing to do, once it has served a command. The checks set less.
     static var linger: TimeInterval = 900
+    /// And when nobody has asked it for anything.
+    static var unasked: TimeInterval = 8
+
+    /// The updater checks a staged copy while the installed helper is still serving commands.
+    /// Never register that copy with Services, watch the editor, or expire saved picks.
+    static func diagnostic(former isFormer: Bool) -> String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        return "\(isFormer ? Toolkit.formerName : Toolkit.name) \(version). Accessibility is \(AXIsProcessTrusted() ? "on" : "off"). Captions: \(CaptionFonts.inUse(CaptionStyle.saved)). AI review: \(CaptionReviewer.saved.title). \(SecondOpinion.state) \(EditJudge.state) \(Updater.state)"
+    }
+
+    /// Answer the installer's and both updaters' exact probes without running an application delegate.
+    /// Preserve the ordinary command parser for combinations with --status and developer options.
+    static func probe(_ args: [String]) -> String? {
+        if args == ["--check"] { return diagnostic(former: false) }
+        if args == ["--check", "--formerly"] { return diagnostic(former: true) }
+        return nil
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        NSApp.servicesProvider = self
+        if !CommandLine.arguments.contains("--check") { NSApp.servicesProvider = self }
     }
 
     /// Final Cut has quit: there is nothing left to work on. The helper lets go of the Whisper model and quits, unless
@@ -108,10 +130,14 @@ final class CaptionService: NSObject, NSApplicationDelegate {
             quit(after: 30)
             return
         }
-        guard fromService, job == nil, !replaced, let version = Updater.apply() else { NSApp.terminate(nil); return }
+        guard fromService, job == nil, !replaced, let version = Updater.apply() else {
+            if fromService, job == nil, !replaced { Updater.settle() }
+            NSApp.terminate(nil)
+            return
+        }
         replaced = true
         WhisperServer.shared.stop()
-        report("FCP Audio Master updated itself to \(version).", final: true, lasting: 4)
+        report("FCP Toolkit updated itself to \(version).", final: true, lasting: 4)
         // Gone when the message is. Through the usual timer: a command that arrives in these seconds is still served,
         // by the version in memory, and the helper goes when that is done.
         quit(after: 4.3)
@@ -140,15 +166,20 @@ final class CaptionService: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(editorQuit(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
-        sawEditor = FinalCut.running != nil
-        watchEditor()
-        // What an edit heard is kept for a month, also when no other edit follows.
-        DispatchQueue.global(qos: .utility).async {
-            EditListener.tidy()
-            EditReviews().tidy()
+        if !CommandLine.arguments.contains("--check") {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(editorQuit(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+            sawEditor = FinalCut.running != nil
+            watchEditor()
+            // What an edit heard is kept for a month, also when no other edit follows.
+            DispatchQueue.global(qos: .utility).async {
+                EditListener.tidy()
+                EditReviews().tidy()
+            }
         }
         var arguments = Array(CommandLine.arguments.dropFirst())
+        // Started by its former name (Helper/Former/FCPAudioMaster.c): an older version wants to know whether this is an update for it.
+        let isFormer = arguments.contains("--formerly")
+        arguments.removeAll { $0 == "--formerly" }
         if let index = arguments.firstIndex(of: "--status"), index + 1 < arguments.count {
             statusFile = URL(fileURLWithPath: arguments[index + 1])
             arguments.removeSubrange(index...(index + 1))
@@ -221,8 +252,15 @@ final class CaptionService: NSObject, NSApplicationDelegate {
             // What Make Project does, for the picks in a folder.
             let place = URL(fileURLWithPath: arguments[1], isDirectory: true)
             startEdit(place.lastPathComponent.hasPrefix(EditStyle.vlog.rawValue) ? .vlog : .tech, rehearsal: nil, making: place)
+        case "--ask-edit":
+            // The question an edit starts with. With a file name, a picture of it is saved instead.
+            if arguments.count > 1 {
+                answer(EditStyleDialog.picture(to: URL(fileURLWithPath: arguments[1])) ? "Saved a picture of the window." : "Could not draw the window.")
+                break
+            }
+            answer(EditStyleDialog.ask().map { "\($0.name)." } ?? "Cancelled.")
         case "--ask-edit-tech" where arguments.count > 1, "--ask-edit-vlog" where arguments.count > 1:
-            // A picture of the window an edit starts with. Like --check it shows nothing on the screen.
+            // A picture of the window that comes after it. Like --check it shows nothing on the screen.
             answer(EditDialog.picture(arguments[0] == "--ask-edit-vlog" ? .vlog : .tech, to: URL(fileURLWithPath: arguments[1])) ? "Saved a picture of the window." : "Could not draw the window.")
         case "--ask-review" where arguments.count > 2:
             // The same of the window in which the picks of an edit are looked over, for the picks in a folder.
@@ -236,8 +274,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
                 break
             }
             let chosen = LevelsDialog.ask()
-            report(chosen.map { String(format: "Speech %g dB, limiter %g dB.", $0.speech, $0.limit) } ?? "Cancelled.", final: true)
-            quit(after: 0.1)
+            answer(chosen.map { String(format: "Speech %g dB, limiter %g dB.", $0.speech, $0.limit) } ?? "Cancelled.")
         case "--customize-captions":
             // The window Customize Captions opens. With a file name, a picture of it is saved instead.
             if arguments.count > 1 {
@@ -278,7 +315,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
                 let message: String
                 switch await Updater.stage() {
                 case .staged(let version): message = Updater.apply().map { "Updated to \($0)." } ?? "Version \(version) is fetched but could not be put in place."
-                case .upToDate(let version): message = "FCP Audio Master \(version) is the latest version."
+                case .upToDate(let version): message = "FCP Toolkit \(version) is the latest version."
                 case .off(let why): message = "Updates are off: \(why)."
                 case .failed(let why): message = "No update: \(why)."
                 }
@@ -294,9 +331,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
             report(SecondOpinion.available && WhisperServer.tool != nil ? "Whisper is loading." : "Whisper is not installed.", final: true)
             quit(after: Self.linger)
         case "--check":
-            // Says which version this is and whether macOS lets it drive Final Cut. It never asks for the permission.
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-            answer("FCP Audio Master \(version). Accessibility is \(AXIsProcessTrusted() ? "on" : "off"). Captions: \(CaptionFonts.inUse(CaptionStyle.saved)). \(SecondOpinion.state) \(EditJudge.state) \(Updater.state)")
+            answer(Self.diagnostic(former: isFormer))
         case "--save-clipboard" where arguments.count > 1:
             let data = NSPasteboard.general.data(forType: NSPasteboard.PasteboardType(finalCutClipboardType))
             let saved = (try? data?.write(to: URL(fileURLWithPath: arguments[1]))) != nil
@@ -307,9 +342,15 @@ final class CaptionService: NSObject, NSApplicationDelegate {
                 let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                 _ = AXIsProcessTrustedWithOptions(prompt)
             }
-            // A launch from Finder or the installer has nothing to do.
-            if job == nil { quit(after: 8) }
+            launched()
         }
+    }
+
+    /// The end of a launch that names no command. From Finder or the installer there is nothing to do. When the launch is for a command from
+    /// the Services menu, macOS hands that over first: it can have its window up by now, or be done already.
+    func launched() {
+        guard job == nil, edit == nil, !asking else { return }
+        quit(after: fromService ? Self.linger : Self.unasked)
     }
 
     @objc(quoteCaptions:userData:error:)
@@ -354,7 +395,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         window.collectionBehavior.insert(.moveToActiveSpace)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        notice.show("Close the FCP Audio Master window first.", lasting: 4)
+        notice.show("Close the FCP Toolkit window first.", lasting: 4)
     }
 
     /// Customize Captions: the font and size new captions get. Final Cut waits on this call, so the window comes up
@@ -371,7 +412,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         asking = true
         exit?.invalidate()
         DispatchQueue.main.async { [self] in
-            let chosen = CaptionStyleDialog.ask(CaptionStyle.saved)
+            let chosen = askCaptions(CaptionStyle.saved)
             asking = false
             if let chosen {
                 chosen.save()
@@ -407,6 +448,8 @@ final class CaptionService: NSObject, NSApplicationDelegate {
             return
         }
         // A voices balance starts by asking for its two levels. Final Cut waits on this call, so the screen comes up after it returns.
+        // Which one it is, is seen now (`FinalCut.running`).
+        _ = FinalCut.running
         asking = true
         exit?.invalidate()
         DispatchQueue.main.async { [self] in
@@ -432,10 +475,10 @@ final class CaptionService: NSObject, NSApplicationDelegate {
                 telling?.cancel()
                 telling = nil
                 // It would stay as long as the window with the picks does. That one closes, and opens again with the last picks.
-                let picks = review == nil ? "" : " Your picks are kept: choose \(review!.style.title) on the same clips to open them again."
+                let picks = review == nil ? "" : " Your picks are kept: choose \(review!.style.way), on the same clips to open them again."
                 review?.window.stop()
                 review = nil
-                notice.show("FCP Audio Master has to restart. Choose the command again in a few seconds.\(picks)", lasting: picks.isEmpty ? 4 : 8)
+                notice.show("FCP Toolkit has to restart. Choose the command again in a few seconds.\(picks)", lasting: picks.isEmpty ? 4 : 8)
                 quit(after: picks.isEmpty ? 3 : 7)
             } else { notice.show("\(editStyle.title) is running. Choose the command again when it has finished.", lasting: 4) }
             return true
@@ -457,16 +500,17 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Edit Tech and Edit Vlog.
+    /// Editing Assistant: a first cut of raw footage. It asks what kind of video it is, and the edit of that kind begins.
     @objc(aiEdit:userData:error:)
     func aiEdit(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         fromService = true
         guard !asking else { pointToWindow(); return }
-        let style = userData.flatMap(EditStyle.init) ?? .tech
+        // Each kind had an entry of its own once, and a Final Cut that was open during the update can still have those in its menu.
+        let named = userData.flatMap(EditStyle.init)
         // The picks of the last edit are still on the screen, perhaps behind everything else. One cut at a time.
         if let review, edit == nil {
             review.window.show(at: nil)
-            notice.show("These are the picks of your last \(review.style.title). Make the project or close the window, then choose \(style.title) again.", lasting: 6)
+            notice.show("These are the picks of your last \(review.style.title). Make the project or close the window, then choose \(EditStyle.command) again.", lasting: 6)
             return
         }
         if edit != nil {
@@ -475,11 +519,11 @@ final class CaptionService: NSObject, NSApplicationDelegate {
             editSaid.at = Date()
             // Once the new project is on its way into Final Cut there is nothing left to stop.
             if editEnds || editTurn == .importing { notice.show(editEnds ? "\(name) is stopping. One moment." : said, lasting: 4); return }
-            guard style == editStyle else { notice.show("\(said) Choose \(style.title) when that is done.", lasting: 6); remind(after: 6); return }
-            // An edit runs for a quarter of an hour. Whoever chooses it again most likely wants to know how far it is.
+            if let named, named != editStyle { notice.show("\(said) Choose \(EditStyle.command) when that is done.", lasting: 6); remind(after: 6); return }
+            // An edit runs for a quarter of an hour. Whoever chooses the command again most likely wants to know how far it is.
             guard Date() < editStops else {
                 editStops = Date().addingTimeInterval(8)
-                notice.show("\(said) Choose \(name) once more to stop it.", lasting: 6)
+                notice.show("\(said) Choose \(EditStyle.command) once more to stop it.", lasting: 6)
                 remind(after: 6)
                 return
             }
@@ -487,16 +531,30 @@ final class CaptionService: NSObject, NSApplicationDelegate {
             return
         }
         guard job == nil else {
-            notice.show(captionBegan != nil ? "A caption is being made. Choose the command again in a moment." : "A balance is running. Choose \(style.title) when it has finished.", lasting: 4)
+            notice.show(captionBegan != nil ? "A caption is being made. Choose the command again in a moment." : "A balance is running. Choose \(EditStyle.command) when it has finished.", lasting: 4)
             return
         }
         guard !hasToWait() else { return }
-        startEdit(style, rehearsal: nil)
+        if let named { startEdit(named, rehearsal: nil); return }
+        // Final Cut waits on this call, so the question comes up after it returns. Which one it is, is seen now (`FinalCut.running`).
+        _ = FinalCut.running
+        asking = true
+        exit?.invalidate()
+        DispatchQueue.main.async { [self] in
+            let chosen = askStyle()
+            asking = false
+            guard let chosen else {
+                notice.show("Cancelled. Nothing was changed.", lasting: 4)
+                quit(after: Self.linger)
+                return
+            }
+            startEdit(chosen, rehearsal: nil)
+        }
     }
 
-    /// `making` is the folder with the picks the project is to be made of. Then nothing is read, asked or listened to, and Final Cut is only
+    /// `making` is the folder with the picks the project is to be made of. Only new caption lines may need proofreading. Final Cut is only
     /// needed at the end.
-    private func startEdit(_ style: EditStyle, rehearsal: URL?, making: URL? = nil) {
+    private func startEdit(_ style: EditStyle, rehearsal: URL?, making: URL? = nil, leaveCuts: Bool? = nil) {
         guard job == nil || making != nil, edit == nil else { return }
         exit?.invalidate()
         telling?.cancel()
@@ -519,6 +577,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
             run.rehearsal = rehearsal
             run.onlyProject = onlyProject
             run.making = making
+            run.reviewLeaveCuts = leaveCuts
             if !noWindow || showsPicks, rehearsal == nil { run.opensReview = { [weak self] place, spot, isWanted in self?.openReview(place, style, at: spot, isWanted: isWanted) ?? false } }
             run.ask = { [weak self] style, subject, minds in
                 if self?.noWindow == true { return EditOptions.remembered(style, minds: minds) }
@@ -533,7 +592,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
                 message = error is CancellationError ? "\(style.title) stopped. \(goesOn ?? "Nothing was changed.")" : error.localizedDescription
                 if error is AIEdit.Cancelled { lasting = 4 }
                 // Half an hour of choosing is not lost with it.
-                if making != nil { message += " Your picks are kept: choose \(style.title) on the same clips to open them again." }
+                if making != nil { message += " Your picks are kept: choose \(style.way), on the same clips to open them again." }
             }
             if editNumber == mine { endEdit(message, lasting: lasting, idle: idle) }
         }
@@ -555,7 +614,7 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         review.window.stop()
         // "Look it over" has been done.
         if isEditsResult { resultEnds = .distantPast }
-        let kept = "Your picks are kept. Choose \(review.style.title) on the same clips to go on.", edit = newEdit(review.style), idle = edit.idle
+        let kept = "Your picks are kept. Choose \(review.style.way), on the same clips to go on.", edit = newEdit(review.style), idle = edit.idle
         switch end {
         case .make, .later, .unsaved: edit.reviews.closed(place, byItself: false)
         case .lost: edit.reviews.closed(place, byItself: true)
@@ -564,20 +623,20 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         switch end {
         // What is stuck would keep the project from being made as well.
         case .make where isStuck:
-            tell("FCP Audio Master has to restart first. Your picks are kept: choose \(review.style.title) on the same clips again in a few seconds, and Open Last Picks.", lasting: 8, idle: idle)
+            tell("FCP Toolkit has to restart first. Your picks are kept: in a few seconds, choose \(review.style.way), on the same clips, and press Open Last Picks.", lasting: 8, idle: idle)
             quit(after: 7)
             return
-        case .make:
+        case .make(let leaveCuts):
             // It can take minutes until there is anything to see of it.
             if job != nil || asking { notice.show("The project is being made. It goes to Final Cut as soon as the other command has finished.", lasting: 5) }
-            startEdit(review.style, rehearsal: nil, making: place)
+            startEdit(review.style, rehearsal: nil, making: place, leaveCuts: leaveCuts)
             return
         case .later: say(kept, lasting: 6)
         case .unsaved: say("The last changes to your picks could not be saved.", lasting: 8)
         // Whatever it was, it is most likely over: the drive is back, or the one frame that cannot be shown is behind.
         case .lost(atOnce: false) where !review.isAgain && openReview(place, review.style, isAgain: true): return
         case .lost: tell("The window with the picks closed by itself. \(kept)", lasting: 10, idle: idle)
-        case .unreadable: tell("The picks could not be opened. Choose \(review.style.title) again.", lasting: 10, idle: idle)
+        case .unreadable: tell("The picks could not be opened. Choose \(EditStyle.command) again.", lasting: 10, idle: idle)
         }
         quit(after: fromService ? Self.linger : 6)
     }
@@ -790,7 +849,9 @@ final class CaptionService: NSObject, NSApplicationDelegate {
         // A helper that has put an update in its own place is the old version, and does not stay around. Nor does one that is
         // stuck, beyond its last message.
         exit = Timer.scheduledTimer(withTimeInterval: replaced ? min(seconds, 4.3) : isStuck ? min(seconds, 12) : seconds, repeats: false) { _ in
-            Task { @MainActor in if self.job == nil { self.leave() } }
+            // At once, and not as a task: one would wait until an open window has its answer, and `leave` would find nothing to stay for. It took
+            // the message with it that says what came of the answer.
+            MainActor.assumeIsolated { if self.job == nil { self.leave() } }
         }
         // After a command is the time to look for an update: once a day, in the background, and it only goes in
         // when the helper quits.
@@ -798,15 +859,21 @@ final class CaptionService: NSObject, NSApplicationDelegate {
     }
 }
 
-@main struct FCPAudioMaster {
+@main struct FCPToolkit {
     @MainActor static func main() {
         // A copy of the helper started to hold the Whisper server on its leash is nothing but that. And one that shows the picks of an
         // edit is only that window.
         Leash.runIfAsked()
         ReviewApp.runIfAsked()
+        // Before anything is read. Not for a question, which an older version asks while it is at work itself, and not in a copy for tests, which has no commands.
+        if !CommandLine.arguments.contains("--check"), Bundle.main.object(forInfoDictionaryKey: "NSServices") != nil { Toolkit.moveIn() }
         let app = NSApplication.shared
         // Never become the active app: the editor must keep keyboard focus.
         app.setActivationPolicy(.prohibited)
+        if let answer = CaptionService.probe(Array(CommandLine.arguments.dropFirst())) {
+            print(answer)
+            return
+        }
         let service = CaptionService()
         app.delegate = service
         withExtendedLifetime(service) { app.run() }

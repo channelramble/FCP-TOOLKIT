@@ -16,6 +16,8 @@ struct CaptionWorkflow {
     var limited: (CaptionLimit) -> Void = { _ in }
 
     func run() async throws -> String {
+        // Opting in while a command is already running must not send its transcript.
+        let reviewer: CaptionReviewer = rehearsal == nil ? .saved : .off
         let fcp = try FinalCut()
         if let onlyProject, fcp.projectName != onlyProject {
             throw CaptionError("Final Cut is showing “\(fcp.projectName)”, not “\(onlyProject)”. Nothing was changed.")
@@ -74,14 +76,21 @@ struct CaptionWorkflow {
             if !SpeechModel.fault.isEmpty { CaptionLog.note("speech model: \(SpeechModel.fault)") }
             throw error
         }
+        var alternate = [SpokenWord]()
         var words = try await Transcriber.clipWords(in: media, from: clip.mediaStart, to: clip.mediaEnd, language: language)
         // Whisper hears the clip too, when it is on this Mac, and the better of the two hearings is used (`SecondOpinion`).
         var mode = ""
-        if SecondOpinion.available, SecondOpinion.hears(language), SecondOpinion.needed(words) {
+        let useWhisper = SecondOpinion.needed(words)
+        if SecondOpinion.available, SecondOpinion.hears(language), useWhisper || reviewer != .off {
             CaptionLog.note("asking Whisper (\(words.count) words heard)")
-            if let second = await SecondOpinion.words(beside: words, media: media, from: clip.mediaStart, to: clip.mediaEnd, language: language, until: limit.whisperEnds) {
-                words = second
-                mode = " (Whisper)"
+            if let second = await SecondOpinion.words(beside: words, media: media, from: clip.mediaStart, to: clip.mediaEnd, language: language, until: limit.whisperEnds, alternate: reviewer != .off) {
+                if useWhisper {
+                    alternate = words
+                    words = second
+                    mode = " (Whisper)"
+                } else {
+                    alternate = second
+                }
             } else { CaptionLog.note("nothing from Whisper, Apple's words stand") }
         }
         // A caption that was given up on while it listened must not go on to paste over a newer one.
@@ -102,19 +111,49 @@ struct CaptionWorkflow {
         // their place. A caption reworded by hand no longer counts.
         let rate = Int((1 / clip.format.frameDuration.seconds).rounded())
         let origin = MixDriver.frame(of: item.start, rate: rate)
-        let same = titles.filter { title in
-            existing.contains { caption in
-                guard caption.name == "\(title.text) - SF Outline", item.contains(caption) else { return false }
-                guard let origin, let place = MixDriver.frame(of: caption.start, rate: rate) else { return true }
-                return abs(place - origin - title.startFrame) <= rate / 2
+        func checkExisting(_ titles: [CaptionTitle], against existing: [TimelineItem]) throws {
+            let byName = Dictionary(grouping: existing) { Self.oneLine($0.name) }
+            let same = titles.filter { title in
+                (byName[Self.oneLine("\(title.text) - SF Outline")] ?? []).contains { caption in
+                    guard item.contains(caption) else { return false }
+                    guard let origin, let place = MixDriver.frame(of: caption.start, rate: rate) else { return true }
+                    return abs(place - origin - title.startFrame) <= rate / 2
+                }
+            }.count
+            guard again || same == 0 || same * 4 < titles.count else {
+                throw CaptionError("“\(item.name)” already has captions. Delete them first to caption it again.")
             }
-        }.count
-        guard again || same == 0 || same * 4 < titles.count else {
-            throw CaptionError("“\(item.name)” already has captions. Delete them first to caption it again.")
+        }
+        try checkExisting(titles, against: existing)
+        let beforeReview = titles
+        // The editor may have changed providers or opted out while the recognizers were listening.
+        if reviewer != .off, reviewer == .saved {
+            let frame = clip.format.frameDuration.seconds
+            let alternative = CaptionBuilder.titles(words: clip.played(alternate), clipStart: clip.mediaStart, clipFrames: clip.frames, frame: frame)
+            let seconds = min(600.0, 180.0 + clip.duration * 0.3)
+            // Include time for the installed tool to identify its version before the review itself.
+            limit.reviewWait = seconds + 75
+            limited(limit)
+            status("Checking captions with \(reviewer.title)…")
+            let began = Date()
+            do {
+                let fixes = try await reviewer.review(titles, alternate: alternative == titles ? [] : alternative, frame: frame, within: seconds)
+                titles = CaptionReviewer.applying(fixes, to: titles)
+                mode += " (\(reviewer.title))"
+            } catch {
+                try Task.checkCancellation()
+                let reason = (error as? CaptionReviewProblem)?.localReason ?? "AI review unavailable"
+                CaptionLog.note("\(reason). Keeping local captions.")
+                mode += " (\(reason), local captions used)"
+            }
+            try Task.checkCancellation()
+            limit.reviewWait = max(0, Date().timeIntervalSince(began))
+            limited(limit)
+            if titles != beforeReview { try checkExisting(titles, against: existing) }
         }
 
         guard let template = Bundle.main.url(forResource: "ConnectedTitle", withExtension: "plist").flatMap({ try? Data(contentsOf: $0) }) else {
-            throw CaptionError("FCP Audio Master is incomplete. Reinstall it.")
+            throw CaptionError("FCP Toolkit is incomplete. Reinstall it.")
         }
         // The font and size chosen with Customize Captions. A font that has gone from this Mac would leave Final Cut to
         // pick one of its own, so the title's own font is used then, and the message says so.
@@ -144,12 +183,22 @@ struct CaptionWorkflow {
             found = Self.find(item, in: current, trimmed: true)
         }
         guard let now = found else { throw Self.changed }
+        var local = beforeReview
         if now.end != item.end, let origin, let end = MixDriver.frame(of: now.end, rate: rate) {
             clip.frames = min(clip.frames, end - origin)
-            titles = captions()
+            local = captions()
+            // Keep corrections only for titles still identical after the trim. Never paste removed words.
+            titles = local.enumerated().map { index, local in
+                beforeReview.indices.contains(index) && beforeReview[index] == local ? titles[index] : local
+            }
         }
         guard !titles.isEmpty else { throw Self.changed }
-        try await paste(archive(titles), onto: now, titles: titles, clip: clip, in: current)
+        try await paste(archive(titles), onto: now, titles: titles, clip: clip, in: current) { latest in
+            // A title may have been added or brought into view in the minutes a review takes.
+            // Test both readings against the same fresh list used to identify the pasted titles.
+            try checkExisting(titles, against: latest)
+            if local != titles { try checkExisting(local, against: latest) }
+        }
         CaptionLog.note("pasted and checked")
         let summary = titles.count == 1 ? titles[0].text : "\(titles.count) captions"
         return "Added \(summary)\(mode)\(styleNote)"
@@ -216,7 +265,11 @@ struct CaptionWorkflow {
         return false
     }
 
-    private func paste(_ data: Data, onto item: TimelineItem, titles: [CaptionTitle], clip: SourceClip, in fcp: FinalCut) async throws {
+    /// A manual wrap may show up as a line break in a title's accessibility label. Compare
+    /// spoken words without the wrap, but keep the exact label when identifying a selection.
+    private static func oneLine(_ name: String) -> String { name.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    private func paste(_ data: Data, onto item: TimelineItem, titles: [CaptionTitle], clip: SourceClip, in fcp: FinalCut, beforePaste: ([TimelineItem]) throws -> Void) async throws {
         let pasteboard = NSPasteboard.general
         // With skimming on, Final Cut pastes under the pointer. Pause it so the playhead decides.
         // The command is a toggle, so choosing it a second time always restores the editor's setting.
@@ -225,6 +278,10 @@ struct CaptionWorkflow {
         defer { if skimming { _ = fcp.menuItem(["View", "Skimming"])?.press() } }
 
         func current() -> AXUIElement? { Self.find(item, in: fcp)?.element }
+        func sameTimeline() -> Bool {
+            guard let now = try? FinalCut() else { return false }
+            return now.process.processIdentifier == fcp.process.processIdentifier && now.projectName == fcp.projectName
+        }
         func goToClipStart() async throws -> Bool {
             guard let clip = current(), fcp.select([clip]) else { return false }
             try await fcp.choose(["Mark", "Go to", "Range Start"])
@@ -239,6 +296,8 @@ struct CaptionWorkflow {
         // Final Cut only lists the captions it is drawing, and moving the playhead may have scrolled others into view.
         // So the captions already there are listed now, at the last moment, or an older one would be taken for a new one.
         let existing = fcp.captions()
+        try beforePaste(existing)
+        guard sameTimeline(), current() != nil, fcp.playhead == item.start else { throw Self.changed }
         let loan = try ClipboardLoan.shared.borrow()
         defer { ClipboardLoan.shared.end(loan) }
         pasteboard.clearContents()
@@ -250,12 +309,12 @@ struct CaptionWorkflow {
         func key(_ title: TimelineItem) -> String { "\(title.label)|\(title.start)|\(title.end)" }
         var known = [String: Int]()
         for title in existing { known[key(title), default: 0] += 1 }
-        let pasted = Set(titles.map { "\($0.text) - SF Outline" })
+        let pasted = Set(titles.map { Self.oneLine("\($0.text) - SF Outline") })
         func newTitles() -> [TimelineItem] {
             var remaining = known
             return fcp.captions().filter { title in
                 if let count = remaining[key(title)], count > 0 { remaining[key(title)] = count - 1; return false }
-                return pasted.contains(title.name)
+                return pasted.contains(Self.oneLine(title.name))
             }
         }
         var added = [TimelineItem]()
@@ -290,25 +349,47 @@ struct CaptionWorkflow {
            let offset = TimelineItem.frames(from: item.start, to: first.start, rate: rate) {
             placed = offset == titles[0].startFrame
         }
+        func selection() -> [String] { fcp.selected.map { key(TimelineItem($0)) }.sorted() }
+        let expected = added.map(key).sorted()
+        let chosen = fcp.selected.map(TimelineItem.init), selected = chosen.map(key).sorted()
+        let isUntouched = selected.isEmpty || selected == [key(item)] || selected == expected
         guard placed else {
             CaptionLog.note("misplaced: \(added.count) of \(titles.count) there, \(readable.count) with a place, from \(sorted.first?.start ?? "-") to \(sorted.last?.end ?? "-"), wanted from frame \(titles[0].startFrame) of \(item.start) to \(item.end)\(stands ? "" : ", where the clip is no longer")")
-            // Take back a paste that landed anywhere but on the clip. Only the titles just added are removed, and none when it is not
-            // clear which those are.
-            var removed = added.isEmpty
-            if !added.isEmpty, added.count <= titles.count, fcp.select(added.map(\.element)) {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                let chosen = fcp.selected
-                if chosen.count == added.count, chosen.allSatisfy({ TimelineItem($0).isCaption }) {
-                    removed = (try? await fcp.choose(["Edit", "Delete"])) != nil
+            // A misplaced paste is a single shift of the complete batch. A partial match could
+            // be an older title that just came into view or one the editor has already changed.
+            guard !added.isEmpty else { throw CaptionError("Final Cut did not paste the captions for “\(item.name)”. Try again.") }
+            func exactBatch() -> Bool {
+                guard sorted.count == titles.count, added.count == sorted.count, let first = sorted.first,
+                      let beginning = TimelineItem.frames(from: item.start, to: first.start, rate: rate) else { return false }
+                let shift = beginning - titles[0].startFrame
+                return shift != 0 && zip(sorted, titles).allSatisfy { actual, wanted in
+                    known[key(actual)] == nil && actual.name == "\(wanted.text) - SF Outline" &&
+                        TimelineItem.frames(from: item.start, to: actual.start, rate: rate) == shift + wanted.startFrame &&
+                        TimelineItem.frames(from: actual.start, to: actual.end, rate: rate) == wanted.frames
                 }
             }
-            if let clip = current() { _ = fcp.select([clip]) }
-            if added.isEmpty { throw CaptionError("Final Cut did not paste the captions for “\(item.name)”. Try again.") }
+            var removed = false
+            if isUntouched, exactBatch(), !fcp.projectName.isEmpty, sameTimeline(), current() != nil,
+               fcp.undoTitle == "Undo Paste", fcp.select(added.map(\.element)) {
+                try await Task.sleep(nanoseconds: 200_000_000)
+                // AX items are addressed by position. Check the old titles as well as the ones
+                // selected, then press once. A retry while the menu is dimmed can hit another selection.
+                if sameTimeline(), current() != nil, fcp.blockingWindow == nil,
+                   fcp.captions().map(key).sorted() == (existing + added).map(key).sorted(),
+                   let delete = fcp.menuItem(["Edit", "Delete"]), (delete.attribute("AXEnabled") as? NSNumber)?.boolValue == true,
+                   fcp.undoTitle == "Undo Paste", (fcp.area.attribute("AXFocused") as? NSNumber)?.boolValue == true,
+                   selection() == expected, !Task.isCancelled {
+                    removed = delete.press()
+                }
+            }
+            if removed, let clip = current() { _ = fcp.select([clip]) }
             throw CaptionError(removed ? "Final Cut misplaced the captions for “\(item.name)”, so they were removed. Try again."
-                                       : "Final Cut misplaced the captions for “\(item.name)”. Press ⌘Z to remove them.")
+                                       : "Could not check where the captions for “\(item.name)” landed, so they were left there. If they are in the wrong place, press ⌘Z.")
         }
-        // Leave the clip selected with the playhead on its first frame, where the first caption shows.
-        _ = try? await goToClipStart()
+        // Leave the clip selected unless the editor has moved on since the paste. Final Cut has the new titles selected then, and on a clip
+        // wider than the view it need not name the same ones as selected and as there. One of several is a click of the editor's.
+        let isOwn = chosen.count > 1 && chosen.allSatisfy { known[key($0)] == nil && pasted.contains(Self.oneLine($0.name)) }
+        if isUntouched || isOwn, sameTimeline() { _ = try? await goToClipStart() }
     }
 
     /// Waits for a copy as long as the balance does. One that came later would take the place of what the editor had copied.

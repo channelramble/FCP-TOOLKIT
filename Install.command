@@ -1,5 +1,5 @@
 #!/bin/zsh -f
-# Install FCP Audio Master: the SF Outline caption title, the helper app, and the caption shortcut.
+# Install FCP Toolkit: the SF Outline caption title, the helper app, and the caption shortcut.
 #
 # There are two kinds of step. The title and the helper app are what the commands need: if one of them cannot be
 # installed, the installer stops and says so. Everything after them is a convenience, and macOS may refuse it: such a
@@ -12,19 +12,20 @@ set -euo pipefail
 cd -- "${0:A:h}"
 label='SF Outline'
 category='Outline Captions'
-name='FCP Audio Master.app'
+name='FCP Toolkit.app'
+former='FCP Audio Master.app'
 apps=('/Applications/Final Cut Pro Creator Studio.app' '/Applications/Final Cut Pro.app')
 if [[ -n "${FINAL_CUT_APP:-}" ]]; then apps=("$FINAL_CUT_APP"); fi
 if [[ "$EUID" == 0 ]]; then print -u2 'Run the installer as your normal macOS user.'; exit 1; fi
 
 # The helper cannot run on anything older. Say so now, not with a helper that never starts.
 if [[ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]]; then
-  print -u2 'FCP Audio Master needs a Mac with Apple silicon. Nothing was installed.'
+  print -u2 'FCP Toolkit needs a Mac with Apple silicon. Nothing was installed.'
   exit 1
 fi
 system=$(/usr/bin/sw_vers -productVersion)
 if (( ${system%%.*} < 26 )); then
-  print -u2 "FCP Audio Master needs macOS 26 or later, and this Mac has $system. Nothing was installed."
+  print -u2 "FCP Toolkit needs macOS 26 or later, and this Mac has $system. Nothing was installed."
   exit 1
 fi
 
@@ -44,10 +45,11 @@ for part in Style/build-title.zsh Helper/install.zsh Helper/get-model.zsh; do
   exit 1
 done
 # GitHub offers the source code beside every release, and it looks just as good. It holds no app, and one built from it
-# here would never update itself and would lose its permission with every build.
-if [[ ! -d "$PWD/Helper/$name" && -z "${FCP_AUDIO_MASTER_SIGN_ID:-}" ]]; then
+# here would never update itself and would lose its permission with every build. The archive for updates from versions up
+# to 3.5.2 holds the app under its former name, and can be installed just as well.
+if [[ ! -d "$PWD/Helper/$name" && ! -d "$PWD/Helper/$former" && -z "${FCP_TOOLKIT_SIGN_ID:-${FCP_AUDIO_MASTER_SIGN_ID:-}}" ]]; then
   print -u2 'This is the source code, which holds no app. Nothing was installed.'
-  print -u2 'Download the file named FCP-Audio-Master and a version number, not “Source code”, from:'
+  print -u2 'Download the file named FCP-Toolkit and a version number, not “Source code”, from:'
   print -u2 'https://github.com/channelramble/FCP-TOOLKIT/releases/latest'
   exit 1
 fi
@@ -65,14 +67,26 @@ if [[ -z "$factory" ]]; then
   exit 1
 fi
 
+# Double-clicked twice, two of these put one helper app inside the other, and macOS trusts neither of them then. So the
+# second leaves it to the first. The lock goes when the first one ends, however it does. Without a place for it there is none.
+lock="$HOME/Library/Caches/com.channelramble.fcp-toolkit.installing"
+if { /bin/mkdir -p "${lock:h}" && /usr/bin/touch "$lock" && zmodload zsh/system; } 2>/dev/null; then
+  taken=0
+  zsystem flock -t 0.2 "$lock" 2>/dev/null || taken=$?
+  if (( taken == 2 )); then
+    print -u2 'FCP Toolkit is being installed in another window already. This one has done nothing, and you can close it.'
+    exit 1
+  fi
+fi
+
 # ---------------------------------------------------------------- What the commands need. A failure here stops it.
 installed=0
-work=$(/usr/bin/mktemp -d -t FCPAudioMasterStart)
+work=$(/usr/bin/mktemp -d -t FCPToolkitStart)
 stopped() {
   /bin/rm -rf -- "$work"
   if (( ! installed )); then
     print -u2 ''
-    print -u2 'FCP Audio Master is not installed: the step above failed. Run Install.command again.'
+    print -u2 'FCP Toolkit is not installed: the step above failed. Run Install.command again.'
     print -u2 'If it stops at the same place, report the text in this window:'
     print -u2 'https://github.com/channelramble/FCP-TOOLKIT/issues'
   fi
@@ -115,7 +129,7 @@ if [[ -n "$current" && "$current" != "$uid" && "$current" != *'/Subtitles.locali
 elif (( ! closed )) && /usr/bin/defaults write "$settings" FFDefaultSubtitleEffect -string "$uid" 2>/dev/null; then
   print "Selected $label as the default subtitle for ${app:t:r}."
 else
-  print "Left Final Cut’s default subtitle as it is, because macOS keeps its settings private. The captions of FCP Audio Master do not need it."
+  print "Left Final Cut’s default subtitle as it is, because macOS keeps its settings private. The captions of FCP Toolkit do not need it."
   print "To use $label for Final Cut’s own subtitles too, right-click it in Titles → $category and choose Make Default Subtitle."
 fi
 
@@ -189,8 +203,7 @@ print '  Balance Project Audio    levels the voices of a project'
 print '  Balance Project Music    sets its music under them'
 print '  Reduce Project Echo      takes a room’s echo off the voices'
 print '  Undo Audio Balance       puts every clip back'
-print '  Edit Tech                cuts raw footage of a video made at the desk into a new project'
-print '  Edit Vlog                the same for a day out with friends (needs Claude Code or Codex)'
+print '  Editing Assistant        cuts raw footage into a new project, for a tech video or a vlog'
 print ''
 
 # Last: the speech model for Whisper, which hears every caption a second time. A big download, so it comes after

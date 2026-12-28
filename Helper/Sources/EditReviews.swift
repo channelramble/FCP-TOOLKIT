@@ -100,9 +100,9 @@ struct EditReviews {
         var isOwn: Bool { found == .footage || found == .made }
     }
 
-    var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FCP Audio Master/reviews", isDirectory: true)
+    var folder = Toolkit.support.appendingPathComponent("reviews", isDirectory: true)
 
-    private enum Part { static let kept = "cut.json", changes = "changes.json", unread = "changes-unread.json", about = "about.json", timeline = "timeline.archive", heard = "heard.json" }
+    private enum Part { static let kept = "cut.json", changes = "changes.json", unread = "changes-unread.json", about = "about.json", timeline = "timeline.archive", heard = "heard.json", proof = "proofreading.json" }
 
     // MARK: Names
 
@@ -122,6 +122,52 @@ struct EditReviews {
 
     /// Two texts have the same one only when they are the same.
     private static func stamp(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
+
+    /// Each set of picks owns its own caption reviews. Keep the approved changes and the
+    /// positions of intentionally unchanged lines, without keeping a second copy of the transcript.
+    /// This file follows a fork of the picks and expires with them. Never cache a failed response.
+    struct Proof: Codable {
+        private var context: String
+        private var agent: EditJudge.Agent
+        private var fullEffort: Bool
+        private var checked = [String: String]()
+
+        init(in folder: URL?, agent: EditJudge.Agent, fullEffort: Bool, transcript: String) {
+            context = stamp(EditJudge.readingRules + "\n" + EditJudge.readingForm + "\n" + transcript)
+            self.agent = agent
+            self.fullEffort = fullEffort
+            guard let folder, let data = try? Data(contentsOf: Self.path(folder)),
+                  let saved = try? JSONDecoder().decode(Self.self, from: data),
+                  saved.context == context, saved.agent == agent, saved.fullEffort == fullEffort else { return }
+            checked = saved.checked
+        }
+
+        private static func path(_ folder: URL) -> URL { folder.appendingPathComponent(Part.proof) }
+
+        private func key(_ line: EditJudge.Line) -> String {
+            stamp("\(line.recording) \(line.second.bitPattern) \(line.text)")
+        }
+
+        /// Empty text records a reviewed line that stays as heard. Treat damaged wording
+        /// like a miss, and apply the same bleep and length rules on disk and on the wire.
+        func correction(_ line: EditJudge.Line) -> String? {
+            guard let text = checked[key(line)] else { return nil }
+            if text.isEmpty { return text }
+            let answer = ["fixes": [["n": 1, "text": text] as [String: Any]]]
+            // Labels were stripped in the original batch. A leading "1." here is dialogue,
+            // even though this isolated check temporarily numbers every line as the first.
+            guard EditJudge.fixes(from: answer, for: [line.text], strippingLabels: false)[0] == text else { return nil }
+            return text
+        }
+
+        mutating func record(_ line: EditJudge.Line, correction: String?) {
+            checked[key(line)] = correction ?? ""
+        }
+
+        func save(in folder: URL) throws {
+            try JSONEncoder().encode(self).write(to: Self.path(folder), options: .atomic)
+        }
+    }
 
     /// The changes a project was made with, in the folder of its cut.
     private static func state(_ project: String, in place: URL) -> URL { place.appendingPathComponent("made-\(stamp(project).prefix(12)).json") }
@@ -375,11 +421,25 @@ struct EditReviews {
 
     /// Forgets the cuts that nobody has opened or changed for a month.
     func tidy(days: Double = 30) {
-        for place in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
-            let dates = [Part.kept, Part.changes].compactMap { (try? FileManager.default.attributesOfItem(atPath: place.appendingPathComponent($0).path))?[.modificationDate] as? Date }
-            // One that is being written has no file with a date yet.
-            let date = dates.max() ?? (try? FileManager.default.attributesOfItem(atPath: place.path))?[.modificationDate] as? Date ?? Date()
-            if Date().timeIntervalSince(date) > days * 86400 { try? FileManager.default.removeItem(at: place) }
+        let files = FileManager.default, cutoff = Date().addingTimeInterval(-days * 86400)
+        let names: Set<String> = [Part.kept, Part.changes, Part.unread, Part.about, Part.timeline, Part.heard, Part.proof]
+        let timestamp = #"[0-9]{8}-[0-9]{6}-[0-9]{3}"#
+        for place in places() {
+            // A real cut is named with a recording key or UUID and the time it was made.
+            // Never walk a link or recursively delete a folder containing the editor's notes.
+            let name = String(place.lastPathComponent.drop { $0 != "-" }.dropFirst())
+            guard name.range(of: #"^([a-f0-9]{24}|[A-Fa-f0-9-]{36})-"# + timestamp + "$", options: .regularExpression) != nil,
+                  let info = try? files.attributesOfItem(atPath: place.path), info[.type] as? FileAttributeType == .typeDirectory else { continue }
+            let dates = [Part.kept, Part.changes, Part.unread, Part.proof].compactMap {
+                (try? files.attributesOfItem(atPath: place.appendingPathComponent($0).path))?[.modificationDate] as? Date
+            }
+            guard let date = dates.max() ?? info[.modificationDate] as? Date, date < cutoff else { continue }
+            for entry in (try? files.contentsOfDirectory(atPath: place.path)) ?? [] {
+                guard names.contains(entry) || entry.range(of: #"^made-([a-f0-9]{12}|"# + timestamp + #")\.json$"#, options: .regularExpression) != nil else { continue }
+                let file = place.appendingPathComponent(entry, isDirectory: false)
+                if (try? files.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType) == .typeRegular { unlink(file.path) }
+            }
+            rmdir(place.path)
         }
     }
 }

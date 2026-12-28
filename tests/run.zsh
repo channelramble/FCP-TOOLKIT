@@ -13,7 +13,7 @@
 #   reading     sound files and timelines of every shape, read for real
 #   run         whole balances, echo runs and Undo against a stand-in for Final Cut Pro
 #   driver      what really drives Final Cut Pro, against a stand-in for its window: the keyboard and the zoom
-#   updater     version numbers, the release feed, what an archive may hold
+#   updater     version numbers, the release feed, what an archive may hold, and what was kept under the helper's former name
 #   window      commands that arrive while a window of the helper is open (nothing is shown)
 #   phrases     Edit Tech and Edit Vlog: the sound as numbered phrases, what was heard, the windows for Whisper
 #   cut         the same: what is read from the timeline, pieces, captions, the project file for Final Cut
@@ -24,16 +24,19 @@
 #   edit        the same: whole edits, their way into Final Cut Pro, and other commands meanwhile, against stand-ins for Final
 #               Cut Pro, Claude and Codex
 #   notice      the message on the screen. It shows one for a few seconds, so it only runs when asked for
+#   model       model install and recovery with a tiny local download stand-in
+#   style       title transformation and reinstall with synthetic XML, without Apple files
 #   app         the whole helper compiles
 #
-# The installer has a test of its own, tests/test-installer.zsh, and the caption title has tests/test_style.py.
+# Also test the signed app with tests/test-package.zsh and tests/test-installer.zsh, and the actual
+# factory title with tests/test_style.py before release.
 cd "${0:A:h}/.." || exit 1
 S=Helper/Sources
-O=$(mktemp -d /tmp/fcp-audio-master-tests.XXXXXX) || exit 1
+O=$(mktemp -d /tmp/fcp-toolkit-tests.XXXXXX) || exit 1
 trap 'rm -rf "$O"' EXIT
 
-caption=($S/{BinaryPlist,KeyedArchive,ClipArchive,MediaLocator,TitleArchive,Captions}.swift)
-common=($S/{Accessibility,BinaryPlist,KeyedArchive,ClipArchive,MediaLocator,TitleArchive,Captions,MixTimeline,SoundReader,MixLevels,MixPlan,MixReport,MixUndo,MixCurve,MixRides,MixLoudness,MixEcho,MixWorkflow,EchoWorkflow,Speech,SecondOpinion,LevelsDialog,CaptionStyleDialog}.swift)
+caption=($S/{BinaryPlist,KeyedArchive,ClipArchive,MediaLocator,TitleArchive,CaptionReview,Captions}.swift)
+common=($S/{Toolkit,CaptionLog,Accessibility,BinaryPlist,KeyedArchive,ClipArchive,MediaLocator,TitleArchive,CaptionReview,Captions,MixTimeline,SoundReader,MixLevels,MixPlan,MixReport,MixUndo,MixCurve,MixRides,MixLoudness,MixEcho,MixWorkflow,EchoWorkflow,Speech,SecondOpinion,LevelsDialog,CaptionStyleDialog}.swift)
 # The run checks bring a stand-in for these three.
 mix=($common $S/{FinalCut,MixDriver,Clipboard}.swift)
 # Everything but the part that starts the helper, for the checks of the edits.
@@ -89,23 +92,37 @@ check() {
   fi
 }
 
-known=(caption captioning listening service balance plan reading run driver updater window phrases cut judge lines review look edit notice app)
+offline() {
+  local group=$1
+  shift
+  if "$@" > "$O/$group.log" 2>&1; then
+    print "$group: passed"
+  else
+    print "$group: FAILED"
+    tail -20 "$O/$group.log"
+    : > "$O/$group.failed"
+  fi
+}
+
+known=(style model caption captioning listening service balance plan reading run driver updater window phrases cut judge lines review look edit notice app)
 wanted=("$@"); (( $# )) || wanted=(${known:#notice})
 for name in $wanted; do
   (( ${known[(Ie)$name]} )) || { print -u2 "There is no check called $name. There are: $known"; exit 2; }
 done
 for name in $wanted; do
   case $name in
+    style)     offline style python3 tests/test_style.py tests/fixtures/subtitle.xml & ;;
+    model)     offline model zsh -f tests/test-model.zsh & ;;
     caption)   check caption Helper/Resources/ConnectedTitle.plist $caption tests/{ClipFixture,CaptionTests}.swift & ;;
     captioning) caption_run & ;;
-    listening) check listening "" $caption $S/{SoundReader,Speech,SecondOpinion,Clipboard}.swift tests/ListeningTests.swift & ;;
+    listening) check listening "" $caption $S/{Toolkit,CaptionLog,SoundReader,Speech,SecondOpinion,Clipboard}.swift tests/ListeningTests.swift & ;;
     service)   check service "" -swift-version 5 ${whole:#*/(Notice|Workflow).swift} "$O/App.swift" tests/CaptionServiceTests.swift & ;;
     balance)   check balance "" $mix tests/{ClipFixture,MixTests}.swift & ;;
     plan)      check plan "" $mix tests/PlanTests.swift & ;;
     reading)   check reading "" $mix tests/{ClipFixture,ReadingTests}.swift & ;;
     run)       check run "" -O $common tests/{ClipFixture,StandIn,RunTests}.swift & ;;
     driver)    driver_run & ;;
-    updater)   check updater "" $S/{Updater,CaptionLog}.swift tests/UpdaterTests.swift & ;;
+    updater)   check updater "" $S/{Updater,CaptionLog,Toolkit}.swift tests/UpdaterTests.swift & ;;
     window)    check window "" $S/LevelsDialog.swift tests/WindowTests.swift & ;;
     phrases)   check phrases "" -swift-version 5 $whole tests/EditListenTests.swift & ;;
     cut)       check cut "" -swift-version 5 $whole tests/{ClipFixture,EditProjectTests}.swift & ;;

@@ -1,47 +1,46 @@
 # FCP Toolkit
 
-Tools for Final Cut Pro, in one helper app called **FCP Audio Master**. It cuts raw footage into a first edit, mixes a project's audio, sets the music under the voices, takes a room's echo off the voices, and writes captions automatically. It adds eight commands to **Final Cut Pro → Services**:
+Tools for Final Cut Pro, in one helper app. It cuts raw footage into a first edit, mixes a project's audio, sets the music under the voices, takes a room's echo off the voices, and writes captions automatically. It adds seven commands to **Final Cut Pro → Services**:
 
 | Command | What it does |
 | --- | --- |
-| **Edit Tech** | A first cut of a video made at the desk: one person, one device, every line said until it was right. Listens to the footage you select, keeps the last good take of every line, takes out what does not carry the video, and hands you the result as a new project. |
-| **Edit Vlog** | A first cut of a day out with friends, by whole exchanges instead of lines. What goes stays in the timeline, switched off. Needs Claude Code or Codex on your Mac. |
+| **Editing Assistant** | A first cut of raw footage. Asks what type of video you are editing, listens to the clips you select, and hands you the result as a new project. **Tech** is for a video made at the desk: one person, one device, every line said until it was right. It keeps the last good take of every line and takes out what does not carry the video. **Vlog** is for a day out with friends. It cuts by whole exchanges and needs Claude Code or Codex on your Mac. By default it keeps rejected clips in the timeline with playback disabled. |
 | **Balance Project Audio** | Audio mixing. Every speaking clip is brought to one level with Final Cut's own Loudness, set for each clip, under a limit you choose. It never touches music. |
 | **Balance Project Music** | Music mixing. Every music track is set under the speech. It never touches anything else. |
 | **Reduce Project Echo** | Echo. Measures how echoey the room of your recordings is and sets Final Cut's own Voice Isolation on every speaking clip, at an amount you confirm. |
 | **Undo Audio Balance** | Puts every clip back as it was before any of the three. |
 | **Generate Quoted Captions** (⇧⌘J) | Automatic captions. Transcribes the selected clip on your Mac and adds editable titles with the spoken words in quotation marks. |
-| **Customize Captions…** | Chooses the font, style and size the captions get, with a preview. |
+| **Customize Captions…** | Preview a font, style and size and optionally turn on AI review. |
 
-Everything runs on your Mac. Nothing is uploaded, with one exception: Edit Vlog asks Claude or ChatGPT what stays, and Edit Tech does when you choose it. Then the text of what was said goes there, with the names of the clips and your note. Sound and picture never do.
+Your audio and video stay on this Mac. When Editing Assistant asks Claude or ChatGPT to make a cut, it sends the transcript, clip names and your note. **Generate Quoted Captions** works locally by default. If you turn on [AI review](#optional-ai-review), it sends the selected clip’s caption text, relative times and any alternative reading to the provider you chose.
 
-This project was called SF Outline Captions before version 2.2, and its page on GitHub was called FCP-AUDIO-MASTER until December 2026. The helper app, its commands and its updates keep the name FCP Audio Master, and links to the old page still work. See [Updating from SF Outline Captions](#updating-from-sf-outline-captions).
+Until version 3.5.2 the app was called **FCP Audio Master**, and before 2.2 SF Outline Captions. An installed FCP Audio Master becomes FCP Toolkit with its next update, by itself. Links to the old page on GitHub still work. See [Coming from an older name](#coming-from-an-older-name).
 
 ## Install
 
-1. Open [the latest release](https://github.com/channelramble/FCP-TOOLKIT/releases/latest) and download the file named **FCP-Audio-Master-….zip** under Assets. (The two files called “Source code”, and the green Code button, hold no app.) Extract it and double-click **Install.command**. The release is signed but not notarized by Apple, so the first time macOS says it was not opened. Click **Done**, open **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** beside Install.command, and double-click it again.
+1. Open [the latest release](https://github.com/channelramble/FCP-TOOLKIT/releases/latest) and download the file named **FCP-Toolkit-….zip** under Assets. (The file FCP-Audio-Master-….zip beside it is what older versions update themselves from: the same app under its former name. The two files called “Source code”, and the green Code button, hold no app.) Extract it and double-click **Install.command**. The release is signed but not notarized by Apple, so the first time macOS says it was not opened. Click **Done**, open **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** beside Install.command, and double-click it again.
 2. A Terminal window shows what the installer does. If macOS asks whether Terminal may access files in your Downloads folder, click **Allow**: the installer reads the app from there.
    - installs the SF Outline caption title;
-   - installs the helper app **FCP Audio Master** in Applications;
+   - installs the helper app **FCP Toolkit** in Applications;
    - makes SF Outline the default subtitle and sets the ⇧⌘J shortcut. macOS may ask whether Terminal may access data from other apps: that is about these two of Final Cut's settings, and either answer is fine;
    - as its last step, fetches the speech model for captions (1.1 GB, once), with a bar that shows how far it is. You can stop that with Control-C: everything else is already installed, captions work without the model, and running the installer again carries on where it stopped.
 3. Before the download starts, the window lists **what is left to do on your Mac**. For a new installation that is:
    - approve the helper app, with **Open Anyway** in the same place as in step 1;
-   - turn on **FCP Audio Master** in **System Settings → Privacy & Security → Accessibility**. The helper needs this to read the timeline, adjust clips and paste titles;
+   - turn on **FCP Toolkit** in **System Settings → Privacy & Security → Accessibility**. The helper needs this to read the timeline, adjust clips and paste titles;
    - quit and reopen Final Cut Pro if it was open, so that it loads the commands and the shortcut;
    - if the window says that SF Pro is not on this Mac, install it from [Apple's font page](https://developer.apple.com/fonts/), or choose another font with **Customize Captions…**.
 
-Nothing else has to be installed: the release carries everything it needs, including [Whisper](https://github.com/ggml-org/whisper.cpp) for captions. Only Edit Vlog needs more, [Claude Code or Codex](#who-decides), and Edit Tech is better with one of them.
+Nothing else has to be installed: the release carries everything it needs, including [Whisper](https://github.com/ggml-org/whisper.cpp) for captions. For vlog cuts or optional AI caption review, install and sign in to [Claude Code or Codex](#who-decides).
 
 Running the installer again never does harm. It repairs what is missing, and an app that is newer than the one it carries, because it updated itself, is kept.
 
 ### Updates
 
-From version 3.3 the helper keeps itself up to date. Once a day, after one of its commands, it asks GitHub whether there is a newer release. If there is, it fetches it in the background and puts it in place when it would be quitting anyway: fifteen minutes after your last command, or when you quit Final Cut. A message says “FCP Audio Master updated itself to …”, and the next command runs the new version. Nothing is interrupted: an edit that is running is finished first, also when you quit Final Cut. Your settings, the Accessibility permission and the speech model stay.
+From version 3.3 the helper keeps itself up to date. Once a day, after one of its commands, it asks GitHub whether there is a newer release. If there is, it fetches it in the background and puts it in place when it would be quitting anyway: fifteen minutes after your last command, or when you quit Final Cut. A message says “FCP Toolkit updated itself to …”, and the next command runs the new version. Nothing is interrupted: an edit that is running is finished first, also when you quit Final Cut. Your settings, the Accessibility permission and the speech model stay.
 
 - An update is only ever used if it is signed by the same developer as the helper you have, checked against the running helper's own signature, and if it starts and reports the version the release names. Anything else is thrown away and the helper stays as it is. No script from a download is run.
 - The request to GitHub carries nothing about you or your Mac.
-- `"/Applications/FCP Audio Master.app/Contents/MacOS/FCPAudioMaster" --update` looks for an update and puts it in place at once. `--check` says whether one is waiting.
+- `"/Applications/FCP Toolkit.app/Contents/MacOS/FCPToolkit" --update` looks for an update and puts it in place at once. `--check` says whether one is waiting.
 - `defaults write com.channelramble.sf-outline-captions.quotes autoUpdate -bool false` switches it off. Then update by downloading the new ZIP and running its **Install.command**. Versions before 3.4.1 need that too when they were installed from a download: macOS runs a downloaded app from a hidden copy of it, and they could not find the way back to the installed one.
 - An update replaces the helper app. Should a release ever change the caption title or the shortcut as well, its notes will say to run **Install.command** once.
 - A helper you built yourself without a signing certificate does not update itself.
@@ -52,38 +51,42 @@ macOS starts the helper when you choose one of its commands. It stays running fo
 
 | What | Where |
 | --- | --- |
-| The helper app | `/Applications/FCP Audio Master.app` (or `~/Applications`) |
+| The helper app | `/Applications/FCP Toolkit.app` (or `~/Applications`) |
 | The caption title | `~/Movies/Motion Templates.localized/Titles.localized/Outline Captions/SF Outline` |
-| The speech model, the records Undo uses, your rules for edits, the tone for bleeps, and an update while it waits | `~/Library/Application Support/FCP Audio Master` |
+| The speech model, the records Undo uses, your rules for edits, the tone for bleeps, Claude accounts you added, and an update while it waits | `~/Library/Application Support/FCP Toolkit` |
 | Reports of each balance | `~/Movies/Audio Balance Reports` |
 | Reports and project files of each edit | `~/Movies/AI Edits` |
-| What was heard in raw footage, for a month | `~/Library/Caches/FCP Audio Master` |
-| The picks of each edit with your changes, for a month | `~/Library/Application Support/FCP Audio Master/reviews` |
-| A log of how long each caption took, with the clip's name and the words of a single caption | `~/Library/Logs/FCP Audio Master.log` |
+| What was heard in raw footage, for a month | `~/Library/Caches/FCP Toolkit` |
+| The picks of each edit with your changes, for a month | `~/Library/Application Support/FCP Toolkit/reviews` |
+| A log of how long each caption took, with the clip's name and the words of a single caption | `~/Library/Logs/FCP Toolkit.log` |
 
-To remove it, delete those and take **FCP Audio Master** out of the Accessibility list. Titles already in your projects keep working as long as the caption title stays. Projects with a bleep play `Bleep.wav` from that Application Support folder: keep the file as long as you need them.
+To uninstall, sign out of Claude accounts you added (in the window of Editing Assistant), quit Final Cut, remove the helper app and take **FCP Toolkit** out of the Accessibility list. Keep the **SF Outline** title if projects use it. Keep your edit projects, reports and Application Support folders unless you are sure you no longer need them. Projects with bleeps can still depend on the original path to `Bleep.wav`. That includes the **FCP Audio Master** link or folder left by an upgrade.
 
 ## Cut raw footage
 
 1. Put the footage in a project, in the order it was shot. Select the clips you want cut, or nothing for the whole timeline.
-2. Choose **Final Cut Pro → Services → Edit Tech** or **Edit Vlog**. A window says what was found and how long it will take, and asks who decides (Claude or ChatGPT, with the model and the effort you like, or this Mac only), whether the video opens with a teaser, how loud the voices should be, whether what goes stays in the timeline switched off, in a vlog whether voices that are hard to hear get captions, and for a note about this video ("keep the whole battery test").
+2. Choose **Final Cut Pro → Services → Editing Assistant** and say what type of video it is: click **Tech** or **Vlog**. Return is for the one you chose last, and the arrow keys move it to the other one. The next window says what was found and how long it will take, and asks who decides (Claude or ChatGPT, with the model and the effort you like, or this Mac only), whether the video opens with a teaser, how loud the voices should be, whether what goes stays in the timeline switched off, in a vlog whether voices that are hard to hear get captions, and for a note about this video ("keep the whole battery test").
 3. Go on working. The helper listens to the footage, about ten times as fast as it plays, and decides.
 4. A window opens with the picks: every line of the video in order, and beside it a picture that plays it. **Look them over, change what you like, or nothing at all, and press Make Project.** See [Look over the picks](#look-over-the-picks).
-5. The cut arrives as a **new project** beside the first one, named “Your Project – Edit Tech”. Your project is not changed. A report about it lies in **Movies → AI Edits**. It opens by itself when you did not see the picks first, or when something needs your attention.
+5. The cut arrives as a **new project** beside the first one, named “Your Project – Edit Tech” or “Your Project – Edit Vlog”. Your project is not changed. A report about it lies in **Movies → AI Edits**. It opens by itself when you did not see the picks first, or when something needs your attention.
 
 Choosing the command again while it runs says how far it is, and choosing it once more within a few seconds stops it, unless the project is on its way into Final Cut already. What was heard is kept on your Mac for a month, so a second try on the same footage takes only a few minutes: the time to decide and to measure the voices. A file that was replaced meanwhile is heard again.
+
+Until version 3.5 there was a command for each type, Edit Tech and Edit Vlog. Picks from then open in Editing Assistant too. A keyboard shortcut you had given to one of the two [has to be set again](#coming-from-an-older-name).
 
 ### Look over the picks
 
 The window comes up by itself and leaves the keyboard with whatever you are doing. It has a place in the Dock while it is open. Nothing in it has to be touched, and nothing waits for it: captions and balances work meanwhile, and Final Cut is not needed for playing.
 
+- **Keep disabled clips** controls what happens to rejected footage when you press **Make Project**. Turn it off for a continuous cut. Turn it on to keep the extra clips in place so you can select one in Final Cut and press **V** to restore it. Check any attached titles or tones as well. They can have their own disabled state. Disabled clips still take up time. The large clock shows just the picks you can play here. With the box checked, **Timeline** shows the estimated length in Final Cut, including disabled clips.
+- The checkbox starts with the setting you chose when you began this edit. Changing it here applies to this project only. You can reopen the saved picks and make the other version without another transcription or another decision about what to keep. New caption text can still need AI proofreading.
 - **The Video** is the script of the video as it is now, with its length at the top left. What went lies folded where it was: open it to have a line back. **Worth a Look** lists only the places where the decision was close: lines that went though they were said only once, close calls that stayed, two lines that say nearly the same, and private things said aloud. Its number is how many are still open. **Other Takes** lists only what was said more than once. **Everything** has every line and every shot in it. The search finds words in any take.
 - **Takes** of the line you are at stand beside the list in the order they were said, false starts below them. Click one, or press ← or →, and it is in the video and plays with what comes before and after it.
 - **The teaser** is the first row. Choose another one, none, or any line of the video.
 - **Pauses** at the bottom sets the pace of the whole video: shorter ones make it tighter, longer ones let it breathe.
 - **Everything plays as it will be cut**, across all clips and at one loudness. A few things come only with the project: bleeps, captions, the look and the fade of the teaser, the exact voice level, Voice Isolation and the channels you had chosen.
-- **Every change is kept at once.** Close the window with **Later** whenever you like. Choose Edit Tech on the same clips again, and the window at the start offers **Open Last Picks**. Picks are kept for a month after you last touched them.
-- **Changed your mind in Final Cut?** Stop at the line in the finished project, or select its clip, also one that is switched off, and choose Edit Tech there. **Open Last Picks** opens the picks as that project was made from them, at that line. Change it and press Make Project once more: the new project lies beside the first one, and nobody is asked again.
+- **Every change is kept at once.** Close the window with **Later** whenever you like. Choose Editing Assistant and the same type of video on the same clips again, and the window after that offers **Open Last Picks**. Picks are kept for a month after you last touched them.
+- **Changed your mind in Final Cut?** Stop at the line in the finished project, or select its clip, also one that is switched off, and choose Editing Assistant and its type of video there. **Open Last Picks** opens the picks as that project was made from them, at that line. Change it and press **Make Project** to make a new project beside the first one. The original picks are reused.
 
 | Key | What it does |
 | --- | --- |
@@ -103,14 +106,14 @@ The window comes up by itself and leaves the keyboard with whatever you are doin
 
 While it plays, the keys are for the line you hear, or have just heard. Everything is in the menus as well, also the parts of a long line and the pauses.
 
-You would rather have the project straight away? Take the check mark off **Show me the picks before the project is made** in the window at the start. The picks are kept then too.
+You would rather have the project straight away? Take the check mark off **Show me the picks before the project is made** in the window that comes after the question. The picks are kept then too.
 
 ### What you get
 
-- **The cut.** False starts, repeated lines, dead air and what does not carry the video are gone. Pauses that belong to the talk stay. In a vlog a stretch of four seconds or more in which nobody speaks stays in the timeline as well, switched off, since there may be something to see.
+- **The cut.** False starts, repeated lines, dead air and what does not carry the video are gone. Pauses that belong to the talk stay. With **Keep disabled clips** on, a vlog also keeps silent stretches of four seconds or more as disabled clips for you to inspect.
 - **A teaser**, when you want one: a moment from the video at the very start, in black and white, marked “COMING UP…”, dissolving into the beginning. Claude or ChatGPT chooses it, and the report names other lines that would do. With This Mac only there is none.
 - **Voices at one level**, as Balance Project Audio sets them, so you can go straight to the music.
-- **A marker** where a line went that was said only once, with the line and the reason: “Cut: “…” – same point again”, and where shots went in which nobody speaks: “Cut: a shot in which nobody speaks – IMG_3, 0:20 long”. The timeline index lists them all. Claude and ChatGPT do not name every such line. The ones they passed over have no marker, but they are in the report. With “Leave the cut parts in the timeline” the cuts are clips of their own instead, switched off and named “CUT · …” after their words, or “CUT · no words”, with the reason on a marker where the line begins: select one and press **V** to have it back.
+- **A marker** where a line went that was said only once, with the line and the reason: “Cut: “…” – same point again”, and where shots went in which nobody speaks: “Cut: a shot in which nobody speaks – IMG_3, 0:20 long”. The timeline index lists them all. Claude and ChatGPT do not name every such line. The ones they passed over have no marker, but they are in the report. With **Keep disabled clips** on, the cuts have their own disabled clips named “CUT · …” or “CUT · no words”. A marker at the start explains each cut.
 - **Bleeps** on slurs, and on the F-word in the teaser. In the window with the picks these words are red. The places come from the transcript, so listen to each; the report lists them.
 - **Captions** in a vlog for the voices that are hard to hear, in the font you chose with Customize Captions… Claude or ChatGPT reads them over with the whole conversation in view, which sets many misheard words right.
 - **The report**, in **Movies → AI Edits**, together with the project file: lines that went though they were said only once, with the reason, and after a video at the desk those that went without one; shots in which nobody speaks, clips without sound, close calls that stayed, private things said aloud (a phone number, a full name), what else went, and what was not taken over from your timeline. If the project could not be handed over, the report says so at its top, and the project file beside it can be opened by hand.
@@ -125,9 +128,20 @@ You would rather have the project straight away? Take the check mark off **Show 
 
 **Signing in needs no Terminal.** When Claude Code or Codex is on the Mac and not signed in, the window has **Sign in to Claude…** or **Sign in to ChatGPT…**: choose it, approve it in your browser, and the window comes back with everything as you left it. When Claude Code is too old, or too old for the model you choose, the window brings it up to date the same way. (One that came from Homebrew is updated there: the window says what to type in Terminal.) A sign-in to Claude Code does not last for ever: when it has run out, the window offers it again. The Claude app has a sign-in of its own: being signed in there does not count for Claude Code. A Codex that came with the ChatGPT app is signed in there.
 
-**The model and the effort** are yours to choose, and are remembered for each of the two commands. “Default model” is the one the tool takes by itself. The effort is how long it may think, and **High, as it is set, is enough**: over 44 minutes of footage Claude Opus 5.6 took 37 seconds at High, 76 at Extra High and eight and a half minutes at Max, and picked nearly the same lines each time. Max also uses more of your plan. The captions are read over at High at the most. The report says who decided, with which model. That can be another one than you chose: when the safeguards of a model flag something that was said, Claude Code and Codex can go on with another one by themselves. The last message says so too.
+**The model and the effort** are yours to choose, and are remembered for each type of video. “Default model” is the one the tool takes by itself. The effort is how long it may think, and **High, as it is set, is enough**: over 44 minutes of footage Claude Opus 5.6 took 37 seconds at High, 76 at Extra High and eight and a half minutes at Max, and picked nearly the same lines each time. Max also uses more of your plan. Caption proofreading is capped at High unless the model and effort match your [AI review](#optional-ai-review) choice. The report says who decided, with which model. That can be another one than you chose: when the safeguards of a model flag something that was said, Claude Code and Codex can go on with another one by themselves. The last message says so too.
 
-The oldest that are asked are Claude Code 2.1.101 and Codex 0.145.0. The question counts against your own plan with that service, or costs money when you are signed in with an API key (with Claude up to two dollars for a long shoot at High, and several times that at Max): one question for each edit, with a transcript as long as the footage is, and a second one when there are captions to read over. Codex is asked without your `config.toml`, so a provider set up there is not used. Without either, Edit Tech still works, with rules learned from finished videos instead of an understanding of what is said: they choose no teaser, read no note, and leave more to fix by hand. Edit Vlog needs one of the two.
+The oldest that are asked are Claude Code 2.1.101 and Codex 0.145.0. The question counts against your own plan with that service, or costs money when you are signed in with an API key (with Claude up to two dollars for a long shoot at High, and several times that at Max): one question for each edit, with a transcript as long as the footage is, and a second one when there are captions to read over. Codex is asked without your `config.toml`, so a provider set up there is not used. Without either, a tech video can still be cut, with rules learned from finished videos instead of an understanding of what is said: they choose no teaser, read no note, and leave more to fix by hand. A vlog needs one of the two.
+
+### Several Claude accounts
+
+The window names the Claude account that is asked, and its plan. It begins with the one Claude Code on this Mac is signed in to, and most people never need another.
+
+- **One more on this Mac:** choose **Claude account → Add Another Account…**, switch to that account in your browser and approve it there. The window comes back with it chosen. Every account that is added has a sign-in of its own, and Claude Code in Terminal stays as it was. **Sign Out of This Account…** takes it away again. Accounts you keep in folders such as `~/.claude-work` are in the menu too.
+- **Those of another computer:** choose **Claude account → Use Another Computer…** and type how SSH reaches it, such as `me@studio`: a name in your network, in Tailscale or in your own SSH settings. Its accounts are in the same menu then. The Claude Code there gets what Claude would get in any case, the text of what was said, the names of the clips and your note. Sound and picture stay on this Mac, the sign-ins stay over there, and nothing is left behind. (Without Claude Code on this Mac, the way there is **Claude on Another Computer…** at the end of the menu **Decided by**, in the window for a tech video.)
+
+The other computer can be a Mac (turn on **Remote Login** in System Settings → General → Sharing) or run Linux. It has to let this Mac in with an SSH key, without a password. A Mac also keeps its Keychain closed to SSH, and Claude Code has its sign-in in there: connect to that Mac with `ssh` once, start `claude` and sign in. Coming from SSH, Claude Code [keeps the sign-in in a file](https://code.claude.com/docs/en/authentication#credential-management), and that one can be read the next time too.
+
+The account you choose is asked for every edit and every AI review of captions, until you choose another one. Nothing goes over to another account by itself, not even when a plan is used up: the message says so, and what was listened to is kept for the next try. ChatGPT is always the one account Codex is signed in to.
 
 ### How good is it
 
@@ -137,7 +151,7 @@ So it is a first cut, not a finished video. What it mostly gets wrong are lines 
 
 ### Make it yours
 
-- Rules of your own go into `edit-tech.md` and `edit-vlog.md` in `~/Library/Application Support/FCP Audio Master`, in plain words ("Never cut the price", "I always say my name in the first line"). They count for more than the built-in ones, which are in [Helper/Resources](Helper/Resources). They are for Claude and ChatGPT; the rules on this Mac do not read them.
+- Rules of your own go into `edit-tech.md` and `edit-vlog.md` in `~/Library/Application Support/FCP Toolkit`, in plain words ("Never cut the price", "I always say my name in the first line"). They count for more than the built-in ones, which are in [Helper/Resources](Helper/Resources). They are for Claude and ChatGPT; the rules on this Mac do not read them.
 - A card of your own for the teaser: call the picture `coming up.png`, in the shape of the video's frame and with a transparent background, and import it into the library, or name another with `defaults write com.channelramble.sf-outline-captions.quotes teaserCard "my card.png"`. `teaserCardPosition "-42.8 40.9"` places it, in percent of the frame's height from the middle.
 - A bleep of your own: `defaults write com.channelramble.sf-outline-captions.quotes bleepSound "my bleep.mp3"`, for a sound that is in the library. It is set to the level of the built-in tone, however loud it was made.
 - A tool in an unusual place: `defaults write com.channelramble.sf-outline-captions.quotes claudeTool /path/to/claude`, and `codexTool` for Codex.
@@ -238,7 +252,7 @@ Setting a clip takes two to three seconds, so a first balance of a long project 
 
 The titles are bold white SF Pro Display with a black outline, and the words sit inside straight double quotation marks, like `"What's going on?"`. Words the speaker quotes get single ones inside them. Long phrases wrap upward from the bottom of the frame. In an upright or square video they are set smaller, so that they fit the frame.
 
-### Choose the font
+### Customize captions
 
 **Final Cut Pro → Services → Customize Captions…** opens a small window:
 
@@ -246,9 +260,21 @@ The titles are bold white SF Pro Display with a black outline, and the words sit
 - **Size**: from 60 % to 200 % of the standard size. The outline grows and shrinks with it.
 - A preview of a caption in that font, white with a black outline.
 
-**Save** keeps it for every caption made from then on. **Use Default** goes back to SF Pro Display Bold at the standard size. The choice is written into each new caption the way Final Cut writes a font you change by hand in the Text inspector, so you can still change any single caption there afterwards. Captions already in your projects, and the SF Outline title itself, are left as they are.
+**Save** keeps it for every caption made from then on. **Use Default** goes back to SF Pro Display Bold at the standard size and switches AI review off. The choice is written into each new caption the way Final Cut writes a font you change by hand in the Text inspector, so you can still change any single caption there afterwards. Captions already in your projects, and the SF Outline title itself, are left as they are.
 
 If the chosen font is later removed from the Mac, new captions get SF Pro Display Bold and the message says so. `--check` shows the font in use, and names one that is missing. The setting is `captionFont` (a PostScript name, such as `AvenirNext-Heavy`) and `captionSize` (a percentage) in `com.channelramble.sf-outline-captions.quotes`.
+
+### Optional AI review
+
+In **Customize Captions… → AI review**, choose **GPT-6.3 Astra · Ultra** with Codex or **Claude Opus 5.6 · Max** with Claude Code, then click **Save**. Your signed-in account needs access to the chosen model and effort. Codex must list Ultra for that model. Each review can take several minutes and counts toward your plan or API bill. With Claude it is the [account](#several-claude-accounts) chosen in the last edit. Choose **Off — this Mac only** to stop sending text.
+
+When you press **⇧⌘J**, the provider gets the words and relative times of the selected clip, including a second transcription when available. Even a misheard line can contain sensitive information. File and project names are left out. The reviewer can correct wording within the existing titles. It cannot listen to the sound, separate overlapping voices or add a missed line. Check names, numbers and jokes in the Text inspector.
+
+If the tool is unavailable, times out, reports a model substitution or returns a malformed answer, the helper uses the local captions. The notice can explain what happened, including a usage limit, a timeout or a sign-in problem. A rehearsal of this command always stays local.
+
+**Editing Assistant** keeps the provider you selected for the edit. It uses the higher effort for its existing transcript review only when its provider, model and effort all match the saved AI review choice. A local edit stays local.
+
+A successful Editing Assistant caption review is saved on your Mac with the picks, including lines that needed no correction. Making another project with the same transcript, model, review settings and caption lines reuses it. If there are new lines to check, those lines go to the chosen provider with the **full transcript** and can use quota. A different transcript, a different review setting or a missing review file can require a fresh review. A failed review will be retried the next time you make a project. The review file expires with the saved picks.
 
 ### A second listener: Whisper
 
@@ -258,7 +284,7 @@ Measured on 96 clips of fast, casual talk whose captions had been corrected by h
 
 **The speech model is only in memory while you are captioning.** The helper loads it at the first caption, which takes a few seconds longer, and keeps it, about 1.5 GB, so that the next captions are quick. It lets go of it when the helper quits: fifteen minutes after your last command, and at once when you quit Final Cut. Whisper runs as a small server that only this Mac can reach, and it cannot outlive the helper.
 
-The model file (`ggml-large-v3-q5_0.bin`, 1.1 GB) is fetched by the installer into `~/Library/Application Support/FCP Audio Master/models`. Without it captions are made by the Mac's recognizer alone, as before 3.2. To fetch it later, run `Helper/get-model.zsh` from the extracted download, or the installer again. Other whisper.cpp models work too when put in that folder: the smaller `ggml-large-v3-turbo-q5_0.bin` (0.6 GB) is a little faster and a little less accurate, and the full-size `ggml-large-v3.bin` (3.1 GB) measured no better than the 1.1 GB one.
+The model file (`ggml-large-v3-q5_0.bin`, 1.1 GB) is fetched by the installer into `~/Library/Application Support/FCP Toolkit/models`. Without it captions are made by the Mac's recognizer alone, as before 3.2. To fetch it later, run `Helper/get-model.zsh` from the extracted download, or the installer again. Other whisper.cpp models work too when put in that folder: the smaller `ggml-large-v3-turbo-q5_0.bin` (0.6 GB) is a little faster and a little less accurate, and the full-size `ggml-large-v3.bin` (3.1 GB) measured no better than the 1.1 GB one.
 
 Settings, all with `defaults write com.channelramble.sf-outline-captions.quotes …`:
 
@@ -272,15 +298,24 @@ Each sentence becomes one title. A sentence longer than about 40 characters is s
 
 The first and last words of a clip are checked twice. The helper hears the sentence around the clip, which is how it gets the words right, and then the clip by itself, which shows which words are really inside the cut. Ordinals are written out ("first", not "1st").
 
-If you always respell a word, tell the helper once, and it writes it your way from then on:
+### Teach the helper a spelling
 
-```sh
-defaults write com.channelramble.sf-outline-captions.quotes captionSpellings -dict dog dawg little "lil'"
-```
+Choose **Final Cut Pro → Services → Customize Captions… → Spellings…**. Enter one word under **Heard as** and what you want to see under **Show in captions**. For example, enter `eyephone` and `iPhone`, or `fcp` and `Final Cut Pro`. Click **Done**, then **Save** in Customize Captions.
+
+- Matching ignores case and treats straight and curly apostrophes alike. It works on whole words, so `pod` leaves `podcast` alone. The replacement can be a phrase.
+- The helper uses your spellings for new quoted captions and Editing Assistant captions. Existing titles stay as you edited them. This changes the wording of captions only, without training a speech model.
+- To remove an entry, use its minus button, then **Done** and **Save**. **Cancel** discards pending changes. **Use Default** leaves your saved spellings in place.
+- Spellings previously set with the `captionSpellings` preference are available in the same list. A Terminal command using `-dict` replaces the whole list.
+
+### Timing and line breaks
+
+The helper gives short replies about 0.9 seconds when there is room, keeping each title inside its clip. A faster exchange can require shorter captions. When a line is wide enough to wrap, the helper measures the chosen font and size and tries to break near a pause or between phrases. The title name in the timeline stays on one line. Separate caption commands on different stacked clips can still put titles on top of one another.
 
 No recognizer gets everything. On a hard project (a quiet voice off camera, in a noisy shop) about four captions in ten needed no edit at all. A clear voice near the microphone does much better.
 
-If a caption ever fails to appear, press ⇧⌘J again. A caption that has not finished after 45 seconds is given up on by itself. A long clip gets 15 % of its length on top of that, and the time macOS takes to fetch its speech model for a new language does not count. `~/Library/Logs/FCP Audio Master.log` records how long each step of every caption took.
+If a caption ever fails to appear, press ⇧⌘J again. A caption that has not finished after 45 seconds is given up on by itself. A long clip gets 15 % of its length on top of that, and the time macOS takes to fetch its speech model for a new language does not count. `~/Library/Logs/FCP Toolkit.log` records how long each step of every caption took.
+
+If Final Cut appears to paste captions in the wrong place, the helper checks the full batch, timing, project and current selection before removing anything. If it cannot verify the batch, it leaves the titles in place and asks you to check them.
 
 A clip that already has its SF Outline captions is left alone, so a second keypress cannot stack duplicates. Delete its captions first to caption it again. The helper goes by the words and where they stand, so a voice-over connected to a captioned clip, or a clip under a captioned voice-over, still gets captions of its own.
 
@@ -289,7 +324,7 @@ The same command is in the menu at **Final Cut Pro → Services → Generate Quo
 ## Requirements and limits
 
 - A Mac with Apple silicon and macOS 26 or later, and about 1.6 GB of free disk space for the speech model. Last tried in Final Cut Pro 13.0.1 on macOS 27.2 with version 3.5.0. Speech is recognized with macOS's own model, on your Mac. The first caption in a language fetches that model once, which can take a few minutes, and the message on screen says so.
-- English is the default language. To change it, run `defaults write com.channelramble.sf-outline-captions.quotes language fr-FR` with a locale macOS can transcribe. Edit Tech and Edit Vlog listen in this language too, though they were only tried in English. The audio balance uses the same setting to tell a voice-over from music and to find quiet speech. Set it before balancing footage in another language: with the wrong one, a voice-over is taken for music and turned down, and quiet speech gets no Gain.
+- English is the default language. To change it, run `defaults write com.channelramble.sf-outline-captions.quotes language fr-FR` with a locale macOS can transcribe. Editing Assistant listens in this language too, though it was only tried in English. The audio balance uses the same setting to tell a voice-over from music and to find quiet speech. Set it before balancing footage in another language: with the wrong one, a voice-over is taken for music and turned down, and quiet speech gets no Gain.
 - The helper reads the English names of Final Cut's menu commands.
 - Final Cut's window must be on the desktop you are looking at while a command runs.
 - To caption a clip, it must play at normal speed and be an ordinary video or audio clip. For a compound, multicam or synchronized clip, open it and caption the clip inside.
@@ -301,44 +336,50 @@ The same command is in the menu at **Final Cut Pro → Services → Generate Quo
 Start with this, which says what the helper finds on your Mac:
 
 ```sh
-"/Applications/FCP Audio Master.app/Contents/MacOS/FCPAudioMaster" --check
+"/Applications/FCP Toolkit.app/Contents/MacOS/FCPToolkit" --check
 ```
 
-It prints the version, whether the Accessibility permission is on, the font captions get, whether Whisper and its model are ready, which of Claude Code and Codex can be asked, and whether updates are on.
+It prints the version, whether the Accessibility permission is on, the caption font and AI review setting, whether Whisper and its model are ready, which of Claude Code and Codex can be asked, and whether updates are on.
 
 - **The installer stops at “Could not write domain … com.apple.FinalCutApp; exiting”.** Versions before 3.4.1 did, on Macs that do not let Terminal into other apps' data. They stopped before the helper app was installed. Download the latest release and run its **Install.command**: it goes on without that setting. Nothing has to be removed first.
-- **The installer says “This is the source code, which holds no app”.** The green Code button and the files called “Source code” give the project without the app in it. Download the file named FCP-Audio-Master-….zip from [the latest release](https://github.com/channelramble/FCP-TOOLKIT/releases/latest).
+- **The installer says “This is the source code, which holds no app”.** The green Code button and the files called “Source code” give the project without the app in it. Download the file named FCP-Toolkit-….zip from [the latest release](https://github.com/channelramble/FCP-TOOLKIT/releases/latest).
 - **The installer says macOS does not let Terminal read the folder.** That is what **Don't Allow** leads to when macOS asks about your Downloads folder, and macOS does not ask twice. Turn the folder on for Terminal in System Settings → Privacy & Security → Files & Folders, or move the extracted folder into your home folder, and run Install.command again.
-- **macOS says Install.command or FCP Audio Master was not opened, or that it cannot check it.** The release is signed but not notarized. Click Done, open System Settings → Privacy & Security, scroll down to Security and click Open Anyway beside its name. The button is there for about an hour after macOS has refused to open something: if it is gone, open the app or the installer once more.
-- **“macOS did not let Terminal replace” the app.** Move FCP Audio Master from Applications to the Trash and run the installer again, or allow Terminal in System Settings → Privacy & Security → App Management. Your settings and permissions stay.
-- **A command does nothing, or the message says to turn on Accessibility.** Turn **FCP Audio Master** on in System Settings → Privacy & Security → Accessibility. If it is on already, switch it off and on again.
+- **macOS says Install.command or FCP Toolkit was not opened, or that it cannot check it.** The release is signed but not notarized. Click Done, open System Settings → Privacy & Security, scroll down to Security and click Open Anyway beside its name. The button is there for about an hour after macOS has refused to open something: if it is gone, open the app or the installer once more.
+- **“macOS did not let Terminal replace” the app.** Move FCP Toolkit from Applications to the Trash (or FCP Audio Master, if that is what the message names) and run the installer again, or allow Terminal in System Settings → Privacy & Security → App Management. Your settings and permissions stay.
+- **A command does nothing, or the message says to turn on Accessibility.** Turn **FCP Toolkit** on in System Settings → Privacy & Security → Accessibility. If it is on already, switch it off and on again.
 - **The commands are not in Final Cut Pro → Services, or ⇧⌘J does nothing.** Quit and reopen Final Cut once. If they are still missing, run the installer again, and look under System Settings → Keyboard → Keyboard Shortcuts, in Services and in App Shortcuts.
 - **“Click a speaking clip in the timeline.”** The clip must be selected in the timeline, with its yellow border, not in the browser.
 - **“… is too narrow to work with at this zoom.”** Final Cut does not tell the helper where a clip of only a few pixels is. Zoom in on it with ⌘+ and press ⇧⌘J again.
 - **“Fetching Apple's speech model.”** The first caption in a language waits for it, once. You can go on editing. If it fails, check the internet connection and the free space on the Mac.
-- **“Could not find the file of …”, “Could not find the media for …” or “Could not read the sound of any clip.”** The drive with your media is not connected, or macOS does not let the helper open its folder: look under System Settings → Privacy & Security → Files & Folders for FCP Audio Master.
-- **“Edit Vlog … needs Claude Code or Codex.”** The message says what is missing: neither is on the Mac, or the one that is there does not start, is too old, or came with an app in which nobody is signed in. Where a sign-in or an update from here helps, the window at the start has a button for it. Edit Tech works without.
+- **“Could not find the file of …”, “Could not find the media for …” or “Could not read the sound of any clip.”** The drive with your media is not connected, or macOS does not let the helper open its folder: look under System Settings → Privacy & Security → Files & Folders for FCP Toolkit.
+- **“Edit Vlog … needs Claude Code or Codex.”** The message says what is missing: neither is on the Mac, or the one that is there does not start, is too old, or came with an app in which nobody is signed in. Where a sign-in or an update from here helps, the window that comes after the question has a button for it. A tech video can be cut without.
 - **“Claude Code is still not signed in.”** Nobody approved the page in the browser. It waits for ten minutes. Choose **Sign in to Claude…** once more, or somebody else to decide. Choosing the command twice while it waits stops it.
 - **“Claude Code is still being updated.”** The connection is slow, and the update goes on by itself. Choose somebody else for this one, or the command again in a few minutes. Quitting Final Cut does not stop it.
+- **“… could not be reached”, “… does not let this Mac in”, “… keeps Claude’s sign-in closed to SSH.”** This is about the other computer whose [Claude account](#several-claude-accounts) you chose. It has to be awake, with Tailscale running on both if you use that. In your own network macOS asks once whether FCP Toolkit may look for devices there: the answer is in System Settings → Privacy & Security → Local Network. It needs this Mac's SSH key, which `ssh-copy-id me@studio` gives it. And on a Mac somebody has to sign in to Claude Code once through SSH. **Try … Again…** in the window looks once more, and any other account can be chosen meanwhile.
+- **“… has another SSH key than the last time.”** That computer was set up anew, or it is not the one it was. If you know why, `ssh-keygen -R studio` lets the helper learn the new key.
 - **“Claude Code switched from … to … for this one.”** Something that was said in the footage was flagged by the safeguards of the model you chose, and Claude Code had another one decide. The cut is as good as that model is. Look it over, or choose the command again.
 - **“macOS stopped handing out sound.”** This happens now and then on macOS 27.2, in any command that listens to your clips. Nothing was changed. Choose the command again: the helper has started anew by then.
 - **“The Mac's screen is locked.”** Final Cut cannot be reached while the screen is locked. Unlock it and choose the command again.
-- **“Close the FCP Audio Master window first.”** A window of the helper, such as Customize Captions or the levels for a balance, is still waiting for an answer. Choosing any of the commands brings it to the front.
+- **“Close the FCP Toolkit window first.”** A window of the helper, such as Customize Captions or the levels for a balance, is still waiting for an answer. Choosing any of the commands brings it to the front.
 - **“Final Cut has its … window open.”** A window such as Media Import is in the way. Close it and choose the command again.
 - **Captions never say “(Whisper)”.** `--check` says why: the model is not there yet (run `Helper/get-model.zsh` or the installer again), or the second listener is switched off. On clips where the Mac's recognizer is fairly sure of itself its own words are kept on purpose.
-- **A caption is slow.** The first one after a break loads the model. `~/Library/Logs/FCP Audio Master.log` has a line for each step of every caption with the time it took.
-- **It does not update itself.** `--check` says why when updates are off. `--update` tries now and says what happened: no newer release, GitHub not reachable, or a download that was not signed as your helper is. `~/Library/Logs/FCP Audio Master.log` keeps a line for each try.
+- **A caption is slow.** The first one after a break loads the model. `~/Library/Logs/FCP Toolkit.log` has a line for each step of every caption with the time it took.
+- **It does not update itself.** `--check` says why when updates are off. `--update` tries now and says what happened: no newer release, GitHub not reachable, or a download that was not signed as your helper is. `~/Library/Logs/FCP Toolkit.log` keeps a line for each try.
 - **A balance changed something you did not want.** Final Cut Pro → Services → Undo Audio Balance puts every clip back, and each run leaves a snapshot of the project in the same event.
 
-## Updating from SF Outline Captions
+## Coming from an older name
 
-Run the new **Install.command**. It installs **FCP Audio Master** and removes the old helper app, **SF Outline Quotes**, so the Services menu lists each command once.
+**FCP Audio Master** (version 3.3 to 3.5.2) becomes FCP Toolkit with its next update, and there is nothing for you to do. The app in Applications gets the new name when the helper quits after its first command, and the folder with its things moves along. If updates are switched off, or the version is older than that, run the new **Install.command**. It installs **FCP Toolkit** and removes the app under its former names, **FCP Audio Master** and **SF Outline Quotes**, so the Services menu lists each command once.
 
-What stays the same, so nothing you have set up breaks:
+If you run an installer again, it keeps the newest installed version or the download, whichever is newer. For equal versions the build number breaks the tie. When the two support folders have conflicting tones, separate copies of the same model, or links that could break in a merge, the helper can continue using the earlier folder. Leave both in place.
+
+These settings and project resources carry over.
 
 - The Accessibility permission carries over. You do not need to grant it again.
-- The ⇧⌘J shortcut, the `defaults write` settings above, and the saved record that Undo Audio Balance uses.
+- The ⇧⌘J shortcut, the `defaults write` settings above, the speech model, your rules for edits, and the saved records that Undo Audio Balance uses.
 - The caption title is still called **SF Outline**, in **Titles → Outline Captions**. Projects that already use it open as before.
+
+In 3.6, **Editing Assistant** replaces Edit Tech and Edit Vlog. It asks which type of video you’re editing. If you had given one of the two a keyboard shortcut of your own, give it to Editing Assistant in **System Settings → Keyboard → Keyboard Shortcuts → Services**. If the Services menu still shows the old commands, quit Final Cut and open it again.
 
 The settings domain keeps its old name, `com.channelramble.sf-outline-captions.quotes`, because macOS ties the permission and the shortcut to it.
 
@@ -346,7 +387,7 @@ The settings domain keeps its old name, `com.channelramble.sf-outline-captions.q
 
 `Helper/Sources` holds the Swift helper.
 
-**Edits.** Edit Tech and Edit Vlog copy the selected clips and read which files they are, and which part of each is used (`EditSource.swift`). Then they work without Final Cut:
+**Edits.** Editing Assistant asks what type of video it is (`EditStyleDialog.swift`), copies the selected clips and reads which files they are, and which part of each is used (`EditSource.swift`). Then it works without Final Cut:
 
 1. `EditListen.swift` hears every recording twice, as captions do: Whisper for the wording, asked to write down false starts as well, and Apple's recognizer for the place of each word. `EditSound.swift` finds the runs of sound between pauses of 0.3 seconds or more, and the lines said too quietly to count as sound. These phrases, numbered, are the transcript.
 2. `EditJudge.swift` hands the transcript and the rules of the style (`Helper/Resources/edit-tech.md`, `edit-vlog.md`) to Claude Code or Codex in an empty folder, without any tools, and gets back the numbers of the phrases that stay, with a reason for lines that were said only once and go. `EditModel.swift` decides on this Mac alone.
@@ -373,7 +414,7 @@ Between steps 2 and 3 the clip is also heard by Whisper (`SecondOpinion.swift`):
 
 After pasting, the helper checks that the new titles sit on the selected clip. If Final Cut put them anywhere else, it removes them and says so.
 
-`Helper/Resources/ConnectedTitle.plist` is the title template. To rebuild it after changing the style, copy one SF Outline title in Final Cut, run `"/Applications/FCP Audio Master.app/Contents/MacOS/FCPAudioMaster" --save-clipboard copied.archive`, then `python3 Tools/make-title-template.py copied.archive Helper/Resources/ConnectedTitle.plist`.
+`Helper/Resources/ConnectedTitle.plist` is the title template. To rebuild it after changing the style, copy one SF Outline title in Final Cut, run `"/Applications/FCP Toolkit.app/Contents/MacOS/FCPToolkit" --save-clipboard copied.archive`, then `python3 Tools/make-title-template.py copied.archive Helper/Resources/ConnectedTitle.plist`.
 
 The installer builds the SF Outline title from the Subtitle template inside your copy of Final Cut. `Style/SF Outline.xsl` defines the look. The title is installed here:
 
@@ -387,11 +428,13 @@ The installer also makes SF Outline the default subtitle style, so Final Cut's o
 
 ```sh
 Tools/build-whisper.zsh Helper/whisper     # whisper.cpp's server and command-line tool, pinned to the tested version
-FCP_AUDIO_MASTER_SIGN_ID="<your signing identity>" Helper/build.zsh "/tmp/FCP Audio Master.app"
-Tools/make-release.zsh /tmp/release "/tmp/FCP Audio Master.app"
+FCP_TOOLKIT_SIGN_ID="<your signing identity>" Helper/build.zsh "/tmp/FCP Toolkit.app"
+Tools/make-release.zsh /tmp/release "/tmp/FCP Toolkit.app"
 ```
 
-`build-whisper.zsh` needs git, cmake and ninja. It builds two programs that link against nothing but macOS itself, and `Helper/build.zsh` puts them inside the app and signs them with it. Without them the helper is built with no Whisper of its own, and uses a Homebrew `whisper-cpp` if it finds one. Without a signing identity the build is signed ad hoc, and macOS will ask for the Accessibility permission again after every build.
+`build-whisper.zsh` needs git, cmake and ninja. It builds two programs that link against nothing but macOS itself, and `Helper/build.zsh` puts them inside the app and signs them with it. Development builds can use Homebrew `whisper-cpp` when the bundled programs are absent. Release packaging requires both bundled programs and the licence. Without a signing identity the build is signed ad hoc, and macOS will ask for the Accessibility permission again after every build.
+
+Use an empty folder on a local volume that supports hard links for packaging. Both the current and the legacy update archive are extracted, checked and compared with the signed app before either is delivered. The packager refuses to overwrite existing output files.
 
 ## Credits and licences
 
@@ -404,22 +447,24 @@ Tools/make-release.zsh /tmp/release "/tmp/FCP Audio Master.app"
 Run these from the repository root on a Mac. None of them needs Final Cut Pro open or changes anything on the Mac.
 
 ```sh
-tests/run.zsh                # builds the checks, runs them side by side and says how each went, in about a minute
+tests/run.zsh                # offline checks, including the model installer and a synthetic XML title
 tests/run.zsh caption plan   # only some of them: the head of the script lists all
 ```
 
 Whole balances, echo runs and Undo are checked against a stand-in for Final Cut Pro (`tests/StandIn.swift`): a timeline that is read, changed, cut and stopped halfway like a real one.
 
-Two more need the `Subtitle.moti` from inside your copy of Final Cut Pro. The first checks the caption title. The second runs `Install.command` through a new Mac, one that keeps Terminal out of Final Cut's settings, one that holds the downloaded app back and others, each in a temporary home folder:
+Test both release archives and failure recovery with `tests/test-package.zsh "/tmp/FCP Toolkit.app"`. With the same `FCP_TOOLKIT_SIGN_ID` as the build, run `tests/test-signed-update.zsh "/tmp/FCP Toolkit.app"` to check the real signature, replacement and rollback code on temporary copies, including a manual installation during rollback. Neither test installs the helper.
+
+Two more checks need the `Subtitle.moti` from inside your copy of Final Cut Pro. The first checks the caption title. The second runs `Install.command` through a new Mac, one that keeps Terminal out of Final Cut's settings, one that holds the downloaded app back, one with the app under its former names and others, each in a temporary home folder:
 
 ```sh
 python3 tests/test_style.py "/path/to/Subtitle.moti"
-tests/test-installer.zsh "/path/to/Subtitle.moti" "/tmp/FCP Audio Master.app"
+tests/test-installer.zsh "/path/to/Subtitle.moti" "/tmp/FCP Toolkit.app"
 ```
 
-The helper has flags for trying things without changing a project. Run it as `"/Applications/FCP Audio Master.app/Contents/MacOS/FCPAudioMaster" <flag>`:
+The helper has flags for trying things without changing a project. Run it as `"/Applications/FCP Toolkit.app/Contents/MacOS/FCPToolkit" <flag>`:
 
-- `--check` prints the installed version, whether the Accessibility permission is on, whether Whisper and its model are ready, the font of the captions, which of Claude Code and Codex can be asked, and whether an update is waiting.
+- `--check` prints the installed version, whether the Accessibility permission is on, whether Whisper and its model are ready, the caption font and AI review setting, which of Claude Code and Codex can be asked, and whether an update is waiting.
 - `--update` looks for a newer release now and puts it in place.
 - `--customize-captions [picture.png]` opens the Customize Captions window, or saves a picture of it.
 - `--hear <file.wav>` says what Whisper hears in a 16 kHz sound file, through the same server the captions use.
@@ -427,8 +472,8 @@ The helper has flags for trying things without changing a project. Run it as `"/
 - `--balance-music-plan <folder>` does the same for **Balance Project Music**.
 - `--echo-plan <folder>` does the same for **Reduce Project Echo** and writes `echo-plan.txt`. Add `--echo-amount <number>` to rehearse a given amount.
 - `--edit-tech-plan <folder>` and `--edit-vlog-plan <folder>` rehearse an edit of the selected clips: the report, the project file and `timeline.archive` go into that folder, and Final Cut gets nothing. Without `-plan` and a folder they do the real thing. `--no-window` takes the choices of the last edit instead of asking, and makes the project without showing the picks. With `--picks-window` as well, the picks are shown.
-- `--edit-picks <folder>` makes the project of the picks in a folder (those of the last month are in `~/Library/Application Support/FCP Audio Master/reviews`), as **Make Project** does.
-- `--ask-edit-tech <picture.png>` and `--ask-edit-vlog <picture.png>` save a picture of the window that asks.
+- `--edit-picks <folder>` makes the project of the picks in a folder (those of the last month are in `~/Library/Application Support/FCP Toolkit/reviews`), as **Make Project** does.
+- `--ask-edit [picture.png]` asks what type of video it is and says what was chosen, or saves a picture of that window. `--ask-edit-tech <picture.png>` and `--ask-edit-vlog <picture.png>` save one of the window that comes after it.
 - `--rehearse <folder>` rehearses captions for the selected clip. It writes the recognized words and the titles it would paste into that folder.
 
 `Tools/Plan.swift` plans a balance from a saved `timeline.archive` without contacting Final Cut at all, which is the quickest way to try a change to the meter or the planner against a real project. Build and usage are at the top of the file.

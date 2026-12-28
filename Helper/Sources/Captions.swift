@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One recognized word with its position in the media file, in seconds.
 struct SpokenWord: Equatable, Codable {
@@ -142,19 +143,62 @@ enum CaptionBuilder {
         }
     }
 
+    /// A word as it is looked up: "Don’t" and "don't" are one.
+    private static func key(_ word: String) -> String {
+        word.lowercased().replacingOccurrences(of: "’", with: "'")
+    }
+
+    /// Existing defaults can contain mixed case and two keys for the same word. Prefer
+    /// the spelling the prior helper found by a direct lookup, independent of enumeration order.
+    private static func normalized(_ entries: [String: String]) -> [String: String] {
+        var result = [String: String]()
+        for heard in entries.keys.sorted() {
+            let name = key(heard)
+            guard !name.isEmpty, let value = entries[heard], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            if result[name] == nil || name == heard { result[name] = value }
+        }
+        return result
+    }
+
     /// Spellings the editor prefers, as "heard: wanted". From the `captionSpellings` setting.
-    static var spellings: [String: String] = (UserDefaults.standard.dictionary(forKey: "captionSpellings") as? [String: String]) ?? [:]
+    /// A long-lived helper can show the settings while a background edit is preparing its captions.
+    private static let custom = OSAllocatedUnfairLock(initialState: normalized(UserDefaults.standard.dictionary(forKey: "captionSpellings") as? [String: String] ?? [:]))
+    static var spellings: [String: String] {
+        get { custom.withLock { $0 } }
+        set {
+            let values = normalized(newValue)
+            custom.withLock { $0 = values }
+        }
+    }
+
     private static let ordinals = ["1st": "first", "2nd": "second", "3rd": "third", "4th": "fourth", "5th": "fifth", "6th": "sixth", "7th": "seventh", "8th": "eighth", "9th": "ninth", "10th": "tenth"]
 
     /// A word as it is written in a caption: "1st" as "first", and the editor's own spellings. Punctuation and a capital stay.
-    static func written(_ text: String) -> String {
+    static func written(_ text: String, caseOnly: Bool = false) -> String {
+        guard !text.contains("*") else { return text }
+        if text.contains("["), ["[bleep]", "[censored]", "[redacted]"].contains(where: { text.lowercased().contains($0) }) { return text }
         let letters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'’"))
         let scalars = Array(text.unicodeScalars)
         guard let head = scalars.firstIndex(where: { letters.contains($0) }), let tail = scalars.lastIndex(where: { letters.contains($0) }) else { return text }
         let core = String(String.UnicodeScalarView(scalars[head...tail]))
-        guard var swap = ordinals[core.lowercased()] ?? spellings[core.lowercased()] else { return text }
-        if let first = core.first, first.isUppercase, !(core.first?.isNumber ?? false) { swap = swap.prefix(1).uppercased() + swap.dropFirst() }
+        let name = key(core)
+        guard var swap = spellings[name] ?? ordinals[name] else { return text }
+        if caseOnly && key(swap) != name { return text }
+        if core.first?.isUppercase == true && !swap.prefix(while: { !$0.isWhitespace }).contains(where: \.isUppercase) {
+            swap = swap.prefix(1).uppercased() + swap.dropFirst()
+        }
         return String(String.UnicodeScalarView(scalars[..<head])) + swap + String(String.UnicodeScalarView(scalars[(tail + 1)...]))
+    }
+
+    /// The reviewer saw the editor's spellings already. Apply them only to new words. Otherwise
+    /// "pro" → "Pro Max" repeats "Max" even when a different word changed. A case-only spelling
+    /// such as "iPhone" still wins over a reviewer's "iphone", including next to new punctuation.
+    static func reviewed(_ words: [String], replacing original: String) -> String {
+        func token(_ word: String) -> String { key(word.trimmingCharacters(in: .punctuationCharacters)) }
+        let prior = original.split(whereSeparator: \.isWhitespace).map { token(String($0)) }
+        var existing = Set(words.indices)
+        for case let .insert(index, _, _) in words.map(token).difference(from: prior) { existing.remove(index) }
+        return words.indices.map { written(words[$0], caseOnly: existing.contains($0)) }.joined(separator: " ")
     }
 
     /// Words that are spoken inside the clip. A word cut by an edit counts when at least half of it is heard.
@@ -248,42 +292,84 @@ enum CaptionBuilder {
         return split(Array(words[..<best])) + split(Array(words[best...]))
     }
 
+    /// Desired times in clip-relative frames, end exclusive. In a vlog the neighbours can be louder speech
+    /// with no caption. Spare time occupied by those words is not available for extending a quiet reply.
+    struct Cue {
+        var start: Int, end: Int, text: String
+        var earliest = 0
+        var latest = Int.max
+    }
+
+    /// Give every line a share of the clip, including a last word timed on top of the previous one. The old
+    /// forward pass moved that word past the cut and discarded it. Work in whole frames, including at 23.976.
+    static func placed(_ cues: [Cue], clipFrames: Int, frame: Double, vlog: Bool) -> [CaptionTitle] {
+        guard !cues.isEmpty, clipFrames > 0 else { return [] }
+        // In a cut shorter than the number of captions, even one frame each is impossible.
+        if cues.count > clipFrames {
+            return [CaptionTitle(text: cues.map(\.text).joined(separator: " "), startFrame: 0, frames: clipFrames)]
+        }
+        func frames(_ seconds: Double) -> Int { Int((seconds / frame).rounded()) }
+        // The vlog quotes only the occasional quiet line. Keep its guaranteed share of the piece.
+        // In a full transcript a hard minimum would push rapid exchanges away from the words.
+        let minimum = vlog ? min(clipFrames / cues.count, max(1, frames(0.4))) : 1
+        let target = frames(0.9)
+        var starts = [Int]()
+        for (index, cue) in cues.enumerated() {
+            let first = starts.last.map { $0 + minimum } ?? 0
+            let last = clipFrames - (cues.count - index) * minimum
+            starts.append(min(last, max(first, cue.start)))
+        }
+        starts.append(clipFrames)
+        // A short answer between two longer sentences can use a little of their time, without making
+        // either of them short in turn. Leave a longer sentence more room to read.
+        let shift = frames(0.15)
+        // Rescue the shortest flashes first, then use any time left for more comfortable holds.
+        for goal in [frames(0.4), target] {
+            let keep = cues.map { goal < target ? goal : max(target, frames(min(1.8, Double($0.text.count - 2) / 19))) }
+            for i in cues.indices {
+                let next = i + 1
+                let deficit = goal - (starts[next] - starts[i])
+                guard deficit > 0 else { continue }
+                // A fresh sentence after a clear pause stays on the first spoken word, even on a trim.
+                let follows = i > 0 && cues[i].start - cues[i - 1].end <= frames(0.4)
+                let left = i > 0 ? starts[i - 1] + keep[i - 1] : 0
+                let advance = follows ? max(0, starts[i] - max(left, cues[i].earliest, cues[i].start - shift)) : 0
+                var delay = 0
+                if next < cues.count {
+                    let right = min(starts[next + 1] - keep[next], cues[next].end - 1)
+                    delay = max(0, min(right, cues[i].latest, cues[next].start + shift) - starts[next])
+                }
+                let earlier = min(advance, max(deficit - delay, deficit / 2))
+                starts[i] -= earlier
+                starts[next] += min(delay, deficit - earlier)
+            }
+        }
+
+        return cues.indices.map { i in
+            let cue = cues[i], next = starts[i + 1]
+            var start = starts[i]
+            if i == 0 && start <= frames(vlog ? 0.2 : 0.25) { start = 0 }
+            let close = frames(vlog ? 0.2 : (i + 1 < cues.count ? 0.6 : 0.75))
+            let hold = vlog ? cue.end : cue.end + frames(0.25)
+            let room = min(next, cue.latest)
+            var end = max(start + minimum, min(room, max(start + target, hold)))
+            // Close short gaps, including those left after extending a quick reply.
+            if room - cue.end <= close || room - end < frames(0.2) { end = max(end, room) }
+            return CaptionTitle(text: cue.text, startFrame: start, frames: end - start)
+        }
+    }
+
     /// Places each caption on the clip's frames. Captions never overlap or leave the clip.
     static func titles(words: [SpokenWord], clipStart: Double, clipFrames: Int, frame: Double) -> [CaptionTitle] {
+        guard clipFrames > 0, frame > 0 else { return [] }
         let clipEnd = clipStart + Double(clipFrames) * frame
         let groups = phrases(inched(self.words(words, from: clipStart, to: clipEnd)))
-        guard !groups.isEmpty, clipFrames > 0, frame > 0 else { return [] }
-        func frames(_ seconds: Double) -> Int { Int((seconds / frame).rounded()) }
-
-        var spans = groups.map { group -> (start: Int, end: Int) in
+        let cues = groups.enumerated().map { index, group -> Cue in
             let start = max(0, min(clipFrames - 1, Int(((group[0].start - clipStart) / frame).rounded(.down))))
             let end = max(start + 1, min(clipFrames, Int(((group[group.count - 1].end - clipStart) / frame).rounded(.up))))
-            return (start, end)
+            let line = text(group)
+            return Cue(start: start, end: end, text: quoted(index == 0 ? opened(line) : line, inched: true))
         }
-        // A caption that starts right after the cut starts on the cut.
-        if spans[0].start <= frames(0.25) { spans[0].start = 0 }
-        for index in spans.indices {
-            if index > 0 { spans[index].start = max(spans[index].start, spans[index - 1].end) }
-            spans[index].end = max(spans[index].end, spans[index].start + 1)
-            let limit = index + 1 < spans.count ? max(spans[index + 1].start, spans[index].end) : clipFrames
-            // Hold each caption briefly, and close short gaps so the words do not flicker.
-            let room = limit - spans[index].end
-            if room <= frames(index + 1 < spans.count ? 0.6 : 0.75) {
-                spans[index].end = limit
-            } else {
-                spans[index].end += frames(0.25)
-            }
-            // Keep very short captions readable when there is room after them.
-            let short = frames(0.5) - (spans[index].end - spans[index].start)
-            if short > 0 { spans[index].end = min(limit, spans[index].end + short) }
-            spans[index].end = min(max(spans[index].end, spans[index].start + 1), clipFrames)
-        }
-
-        var result = [CaptionTitle]()
-        for (index, group) in groups.enumerated() where spans[index].start < clipFrames && spans[index].end > spans[index].start {
-            let words = text(group)
-            result.append(CaptionTitle(text: quoted(index == 0 ? opened(words) : words, inched: true), startFrame: spans[index].start, frames: spans[index].end - spans[index].start))
-        }
-        return result
+        return placed(cues, clipFrames: clipFrames, frame: frame, vlog: false)
     }
 }

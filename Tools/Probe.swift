@@ -2,7 +2,7 @@ import AppKit
 
 /// Development probe. Build it with the helper's sources in place of Main.swift, under the
 /// helper's bundle identifier and signature, so it shares the helper's Accessibility permission.
-/// Usage: open -Wngj "FCP Audio Master.app" --args <output file> <mode> [arguments]
+/// Usage: open -Wngj "FCP Toolkit.app" --args <output file> <mode> [arguments]
 @main struct Probe {
     @MainActor static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
@@ -814,7 +814,7 @@ import AppKit
                 for _ in 0..<6 {
                     try await Task.sleep(nanoseconds: 500_000_000)
                     let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-                    let ours = windows.filter { ($0[kCGWindowOwnerName as String] as? String ?? "").contains("FCP Audio Master") }
+                    let ours = windows.filter { ($0[kCGWindowOwnerName as String] as? String ?? "").contains("FCP Toolkit") }
                     if !ours.isEmpty { lines.append("notice window: \(ours.map { "\($0[kCGWindowBounds as String] ?? "") layer \($0[kCGWindowLayer as String] ?? "")" })"); break }
                 }
             case "cut":
@@ -894,6 +894,32 @@ import AppKit
                 }
                 saved.restore(to: pasteboard)
                 _ = fcp.select(before)
+            case "selectall":
+                // What the helper's copy of the whole timeline holds when something was selected before, and what is selected afterwards.
+                // Changes nothing but the selection: selectall <project> <text in a label, or "" for nothing> [how many] [where to scroll to then, 0 to 1]
+                guard rest.count > 1, fcp.projectName == rest[0] else { lines.append("refused: timeline shows \(fcp.projectName)"); break }
+                var parent = fcp.area.element("AXParent")
+                while let current = parent, current.role != "AXScrollArea" { parent = current.element("AXParent") }
+                let bar = parent?.element("AXHorizontalScrollBar")
+                let items = rest[1].isEmpty ? [] : Array(fcp.items { $0.contains(rest[1]) }.prefix(max(0, rest.count > 2 ? Int(rest[2]) ?? 1 : 1)))
+                lines.append("selecting \(items.count): \(fcp.select(items))")
+                try await Task.sleep(nanoseconds: 300_000_000)
+                lines.append("selected \(fcp.selected.count): \(fcp.selected.prefix(3).map { $0.string("AXDescription") }.joined(separator: " | "))")
+                if rest.count > 3, let place = Double(rest[3]), let bar {
+                    _ = bar.set("AXValue", place as CFNumber)
+                    try await Task.sleep(nanoseconds: 700_000_000)
+                    lines.append("scrolled to \(bar.attribute("AXValue").map { "\($0)" } ?? "?"): selected \(fcp.selected.count)")
+                }
+                lines.append("Deselect All can be chosen: \(fcp.menuItem(["Edit", "Deselect All"])?.attribute("AXEnabled").map { "\($0)" } ?? "?")")
+                let saved = ClipboardSnapshot(NSPasteboard.general)
+                let began = Date()
+                do {
+                    let data = try await MixDriver.copyTimeline(fcp)
+                    let timeline = try MixTimeline(clipboard: data)
+                    lines.append(String(format: "copied %d bytes in %.1f s: %d clips, %d titles", data.count, Date().timeIntervalSince(began), timeline.clips.count, timeline.titles.count))
+                } catch { lines.append("error: \(error.localizedDescription)") }
+                saved.restore(to: NSPasteboard.general)
+                lines.append("selected afterwards \(fcp.selected.count): \(fcp.selected.prefix(3).map { $0.string("AXDescription") }.joined(separator: " | "))")
             case "geometry":
                 // Every clip with its on-screen frame, nesting depth and order, as tab-separated lines.
                 var order = 0
@@ -1498,6 +1524,45 @@ import AppKit
                 lines.append("dialogs: \(sheets.count)")
                 for sheet in sheets { lines.append("\(sheet.role) '\(sheet.string("AXTitle"))'"); walk(sheet, 1) }
                 if rest[4] != "go" { lines.append("left open: look only") }
+            case "captions":
+                // Pastes given words as captions over a clip, through the archive the helper makes, to see how the title draws them:
+                // captions <project> <label of the clip> <text file, a caption on each line> <helper app, for its template>.
+                // They are shared out evenly over the clip, in the font and size Customize Captions keeps. Tells how wide each one is.
+                guard rest.count == 4, fcp.projectName == rest[0] else { lines.append("refused: timeline shows \(fcp.projectName)"); break }
+                guard let own = fcp.items({ $0 == rest[1] }).first, fcp.select([own]) else { lines.append("no clip \(rest[1])"); break }
+                try await Task.sleep(nanoseconds: 400_000_000)
+                let place = TimelineItem(own).start, board = NSPasteboard.general, kind = NSPasteboard.PasteboardType(finalCutClipboardType)
+                let texts = try String(contentsOfFile: rest[2], encoding: .utf8).split(whereSeparator: \.isNewline).map(String.init)
+                let template = try Data(contentsOf: URL(fileURLWithPath: rest[3]).appendingPathComponent("Contents/Resources/ConnectedTitle.plist"))
+                let held = ClipboardSnapshot(board)
+                defer { held.restore(to: board) }
+                _ = fcp.area.set("AXFocused", kCFBooleanTrue)
+                let earlier = board.changeCount
+                try await fcp.choose(["Edit", "Copy"])
+                for _ in 0..<60 where board.changeCount == earlier || board.data(forType: kind) == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+                guard board.changeCount != earlier, let copied = board.data(forType: kind) else { lines.append("nothing was copied"); break }
+                let source = try SourceClip(clipboard: copied), style = CaptionStyle.saved, each = source.frames / max(1, texts.count)
+                let share = source.format.frameSize.map(CaptionStyle.share) ?? 1
+                let layout = CaptionLayout(font: style.font, size: style.size, share: share)
+                let type = CTFontCreateWithName((style.font ?? CaptionStyle.titleFont) as CFString, CaptionLayout.standardPoints * Double(style.size) / 100 * share.squareRoot(), nil)
+                for text in texts {
+                    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): type]))
+                    lines.append(String(format: "%.0f of %.0f points\t%d\t%@", CTLineGetTypographicBounds(line, nil, nil, nil), CaptionLayout.lineWidth * share, layout.wrapped(text).split(separator: "\n").count, text))
+                }
+                let titles = texts.enumerated().map { CaptionTitle(text: $1, startFrame: $0 * each, frames: each) }
+                let data = try TitleArchive.clipboard(template: template, titles: titles, clipFrames: source.frames, format: source.format, templateFile: CaptionWorkflow.templateFile(for: fcp.process), style: style)
+                let skimmed = fcp.isChecked(["View", "Skimming"])
+                if skimmed { try await fcp.choose(["View", "Skimming"]) }
+                defer { if skimmed { _ = fcp.menuItem(["View", "Skimming"])?.press() } }
+                _ = fcp.select([own])
+                try await fcp.choose(["Mark", "Go to", "Range Start"])
+                for _ in 0..<20 where fcp.playhead != place { try await Task.sleep(nanoseconds: 100_000_000) }
+                guard fcp.playhead == place else { lines.append("playhead at \(fcp.playhead ?? "?"), not at \(place)"); break }
+                board.clearContents()
+                board.setData(data, forType: kind)
+                try await fcp.choose(["Edit", "Paste"])
+                try await Task.sleep(nanoseconds: 2_500_000_000)
+                lines.append("captions there now: \(fcp.captions().count), each \(each) frames, first at \(place)")
             case "rangevol":
                 // Raises or lowers the volume of the first N frames of the selected clip, by marking a range and stepping volume.
                 // Arguments: project, clip start timecode, frames, delta dB. The clip must already be the only selection.

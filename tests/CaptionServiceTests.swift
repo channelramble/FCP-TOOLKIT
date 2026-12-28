@@ -48,6 +48,9 @@ final class Host: NSObject, NSApplicationDelegate {
         }
         let service = CaptionService(), host = Host()
         NSApplication.shared.delegate = host
+        let current = CaptionService.probe(["--check"]), former = CaptionService.probe(["--check", "--formerly"])
+        expect(current?.hasPrefix(Toolkit.name + " ") == true && former?.hasPrefix(Toolkit.formerName + " ") == true, "both diagnostic names work without starting the service")
+        expect(CaptionService.probe(["--check", "--status", "output"]) == nil && CaptionService.probe([]) == nil, "the probe does not swallow other commands")
         func press(_ service: CaptionService = service) { service.quoteCaptions(NSPasteboard.withUniqueName(), userData: nil, error: AutoreleasingUnsafeMutablePointer(UnsafeMutablePointer<NSString?>.allocate(capacity: 1))) }
         func wait(_ seconds: Double) async throws { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
         /// A caption that takes `seconds`, begun `ago` seconds in the past, on a clip of a given length.
@@ -133,7 +136,7 @@ final class Host: NSObject, NSApplicationDelegate {
         let begun = CaptionWorkflow.runs
         CaptionWorkflow.work = caption(0.1)
         press()
-        expect(Notice.said.dropFirst() == ["FCP Audio Master has to restart. Choose the command again in a few seconds."] && CaptionWorkflow.runs == begun, "the next one waits for a new helper: \(Notice.said)")
+        expect(Notice.said.dropFirst() == ["FCP Toolkit has to restart. Choose the command again in a few seconds."] && CaptionWorkflow.runs == begun, "the next one waits for a new helper: \(Notice.said)")
         expect(Host.quits == 0, "the message can still be read")
         try await wait(3.5)
         expect(Host.quits == 1, "the helper goes to make room for a new one: \(Host.quits)")
@@ -156,9 +159,30 @@ final class Host: NSObject, NSApplicationDelegate {
         press(held)
         try await wait(1)
         press(held)
-        expect(Notice.said == ["Captioning took too long and was stopped. Press ⇧⌘J to try again.", "FCP Audio Master has to restart. Choose the command again in a few seconds."], "a caption at its limit that still waits for its sound: \(Notice.said)")
+        expect(Notice.said == ["Captioning took too long and was stopped. Press ⇧⌘J to try again.", "FCP Toolkit has to restart. Choose the command again in a few seconds."], "a caption at its limit that still waits for its sound: \(Notice.said)")
         try await wait(3.5)
         expect(Host.quits == 3, "the helper makes room for a new one: \(Host.quits)")
+
+        // Started for a command from the Services menu, the helper gets the command first and comes to the end of its launch with the window up.
+        // It took itself for a launch without a wish, and went the moment the window closed. Nobody saw what the window had come to.
+        SoundReader.isStuck = false
+        Notice.said = []
+        CaptionService.unasked = 0.2
+        let cold = CaptionService(), quits = Host.quits
+        cold.askCaptions = { _ in
+            // As a window waits: in a mode of its own, with a turn for the usual one now and then (`NSAlert.answer`).
+            let end = Date().addingTimeInterval(0.8)
+            while Date() < end { RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.02)); CFRunLoopRunInMode(.defaultMode, 0, true) }
+            return CaptionStyle()
+        }
+        cold.customizeCaptions(NSPasteboard.withUniqueName(), userData: nil, error: AutoreleasingUnsafeMutablePointer(UnsafeMutablePointer<NSString?>.allocate(capacity: 1)))
+        cold.launched()
+        try await wait(1.6)
+        expect(Notice.said.count == 1 && Notice.said[0].hasPrefix("New captions: ") && Host.quits == quits, "it stays after its window, and what it says can be read: \(Notice.said), \(Host.quits - quits) quits")
+        let idle = CaptionService()
+        idle.launched()
+        try await wait(0.6)
+        expect(Host.quits == quits + 1, "without a wish it goes: \(Host.quits - quits) quits")
         expect(CFPreferencesCopyValue("lastStatus" as CFString, kCFPreferencesCurrentApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) == nil, "these checks leave no settings behind")
 
         print(failures == 0 ? "All caption service checks passed." : "\(failures) caption service checks failed.")
