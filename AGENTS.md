@@ -27,9 +27,9 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-27 20:49 EST.**
+**Written 2026-12-27 20:55 EST.**
 
-**Nobody is at work. 3.6.0 is build 32 now and waits for the owner's yes (2026-12-27, 20:50): first to be installed, then to be published.** Nothing was installed or published.
+**An agent is at work (since 2026-12-27, 20:55): installing 3.6.0 (build 32) on the owner's Mac, then publishing it.** The owner said on 2026-12-27: "Install and publish". That yes is for this version only. Order: install in the background and check it there, then merge `toolkit-name-2` into `main`, then the release `v3.6.0` with both archives, then a look at what installed helpers make of it. Neither is done yet.
 
 - **New in it: several Claude accounts in Editing Assistant.** The owner's words: "Do we have support for multiple user accounts inside of the ai editor?" and "Allow it to use the ones via Tailscale or local. Local by default for most people, Tailscale ssh for my specific use case." The window has a row "Claude account": this Mac's own by default, more on this Mac, and those of another computer, asked there through SSH. The person chooses, and nothing changes over by itself. Commit 38effa0 on `toolkit-name-2`. How it works and what was learned: "Several Claude accounts" under "AI edit" in that branch's `AGENTS.md`.
 - **Checked:** all 21 groups on that commit, with five faults put in on purpose and found. The signed app, both archives file by file against the commit, the installer, the signed update with its rollback, and the signature rules of 3.3.0 to 3.5.2. The new code between two real Macs over Tailscale with invented lines: three accounts listed in half a second, an answer in four seconds. The real window with its menu open on the building Mac.
@@ -52,7 +52,7 @@
 - **The rename** is on toolkit-name-2 (3.6.0). Under both app names compare the marketing version first and the numeric build second. Preserve the prior support folder on model or tone conflicts. Services were tried in Final Cut. The live upgrade and Accessibility come with the installation.
 - **Editing Assistant.** The earlier review findings are covered in the keyboard, window activation and help changes. Both modes were tried through Services in a scratch library.
 - **`main`** is 3.5.2 (build 28), finished, on the owner's Mac, not published. Only notes have changed since.
-- **Waits for the owner:** a yes to installing and publishing 3.6.0 (3.5.2 is then never published), and an answer about zooming in on small devices.
+- **Waits for the owner:** an answer about zooming in on small devices. 3.5.1 and 3.5.2 are never published by themselves: 3.6.0 holds everything they had.
 <!-- /now -->
 
 ## What this is
