@@ -27,9 +27,9 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-28 08:24 EST.**
+**Written 2026-12-28 09:08 EST.**
 
-**An agent is at work (08:25, 2026-12-28)** on the owner's video, not on the toolkit. **3.6.0 (build 32) is published** since 21:23 on 2026-12-27 (the owner: "Install and publish") and installed on the owner's Mac since 20:59. Checked after publishing: the public downloads are the tested files byte for byte, and the published 3.5.0, 3.4.2 and 3.3.0 each fetched it from GitHub on a Mac without Final Cut and went over to the new name with their things (84 checks). Seen before it on the owner's Mac: a whole edit of real footage in Editing Assistant from the Services menu to the project, with the account on another computer. **That video is finished** (22:55): the project lies in the owner's Final Cut for their review, nothing is exported, and changes to it are asked for in the chat it came from. Final Cut is theirs again.
+**No agent is at work.** **3.6.0 (build 32) is published** since 21:23 on 2026-12-27 (the owner: "Install and publish") and installed on the owner's Mac since 20:59. Checked after publishing: the public downloads are the tested files byte for byte, and the published 3.5.0, 3.4.2 and 3.3.0 each fetched it from GitHub on a Mac without Final Cut and went over to the new name with their things (84 checks). Seen before it on the owner's Mac: a whole edit of real footage in Editing Assistant from the Services menu to the project, with the account on another computer. **That video is finished** (22:55): the project lies in the owner's Final Cut for their review, nothing is exported, and changes to it are asked for in the chat it came from. Final Cut is theirs again.
 
 **First in line for the next version, once the owner says so:** a bleep of Editing Assistant can miss its word or pass one over, in the published 3.6.0 too. Measured, with the way to mend it, under "A recording that should stay nearly whole" in "AI edit".
 
