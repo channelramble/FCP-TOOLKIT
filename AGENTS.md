@@ -27,9 +27,9 @@
 `Tools/handoff.zsh` replaces everything between the two marks.
 
 <!-- now -->
-**Written 2026-12-29 01:32 EST.**
+**Written 2026-12-29 02:09 EST.**
 
-**An agent is at work, on publishing a video of the owner, not on the toolkit** (since 01:28 on 2026-12-29; nothing in the toolkit changes, and Final Cut on the owner's Mac must not be touched). **3.6.0 (build 32) is published** since 21:23 on 2026-12-27 (the owner: "Install and publish") and installed on the owner's Mac since 20:59. Checked after publishing: the public downloads are the tested files byte for byte, and the published 3.5.0, 3.4.2 and 3.3.0 each fetched it from GitHub on a Mac without Final Cut and went over to the new name with their things (84 checks). Seen before it on the owner's Mac: a whole edit of real footage in Editing Assistant from the Services menu to the project, with the account on another computer. **That video is finished** (22:55): the project lies in the owner's Final Cut for their review, nothing is exported, and changes to it are asked for in the chat it came from. Final Cut is theirs again.
+**An agent is at work on the bleeps of Editing Assistant** (branch not pushed yet, nothing released; see the next paragraph). The owner's video job of 2026-12-29 is finished. **3.6.0 (build 32) is published** since 21:23 on 2026-12-27 (the owner: "Install and publish") and installed on the owner's Mac since 20:59. Checked after publishing: the public downloads are the tested files byte for byte, and the published 3.5.0, 3.4.2 and 3.3.0 each fetched it from GitHub on a Mac without Final Cut and went over to the new name with their things (84 checks). Seen before it on the owner's Mac: a whole edit of real footage in Editing Assistant from the Services menu to the project, with the account on another computer. **That video is finished** (22:55): the project lies in the owner's Final Cut for their review, nothing is exported, and changes to it are asked for in the chat it came from. Final Cut is theirs again.
 
 **First in line for the next version (the owner on 2026-12-28: later, once the video in hand is finished):** a bleep of Editing Assistant can miss its word or pass one over, in the published 3.6.0 too. Measured, with the way to mend it, under "A recording that should stay nearly whole" in "AI edit".
 
